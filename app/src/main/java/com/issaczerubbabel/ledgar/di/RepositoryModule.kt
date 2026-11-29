@@ -1,5 +1,7 @@
 package com.issaczerubbabel.ledgar.di
 
+import com.issaczerubbabel.ledgar.data.preferences.DismissedRepeatSuggestions
+import com.issaczerubbabel.ledgar.data.preferences.RepeatSuggestionPreferences
 import com.issaczerubbabel.ledgar.data.repository.AccountRepository
 import com.issaczerubbabel.ledgar.data.repository.AccountRepositoryImpl
 import com.issaczerubbabel.ledgar.data.repository.BucketBudgetRepository
@@ -10,6 +12,8 @@ import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepository
 import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepositoryImpl
 import com.issaczerubbabel.ledgar.data.repository.ExpenseRepository
 import com.issaczerubbabel.ledgar.data.repository.ExpenseRepositoryImpl
+import com.issaczerubbabel.ledgar.data.repository.FundRepository
+import com.issaczerubbabel.ledgar.data.repository.FundRepositoryImpl
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepository
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepositoryImpl
 import com.issaczerubbabel.ledgar.data.repository.TripRepository
@@ -50,5 +54,13 @@ abstract class RepositoryModule {
 
     @Binds
     @Singleton
+    abstract fun bindDismissedRepeatSuggestions(impl: RepeatSuggestionPreferences): DismissedRepeatSuggestions
+
+    @Binds
+    @Singleton
     abstract fun bindTripRepository(impl: TripRepositoryImpl): TripRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindFundRepository(impl: FundRepositoryImpl): FundRepository
 }

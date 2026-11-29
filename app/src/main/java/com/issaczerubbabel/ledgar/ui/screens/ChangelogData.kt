@@ -16,6 +16,118 @@ data class ChangelogRelease(
 
 val changelogReleases: List<ChangelogRelease> = listOf(
     ChangelogRelease(
+        version = "v1.9.0",
+        date = "2026-11-28",
+        added = listOf(
+            "Auto-capture: a payment's bank SMS and Google Pay alert become one capture, with who you paid",
+            "Auto-capture: reads HDFC NEFT, NetBanking and RD debits, which landed under Alerts we couldn't read",
+            "Auto-capture: reads HDFC's alert emails through Gmail, when you turn on Read bank emails"
+        ),
+        fixed = listOf(
+            "Auto-capture: payment requests, offers and game bonuses, mandates and pending refunds aren't captured",
+            "Auto-capture: reads Google Pay's real notifications for money received and Autopay"
+        ),
+        developer = listOf(
+            "Auto-capture design for email, Amazon Pay and merged alerts (#176): Alert, Not-a-payment alert, ADR-0012",
+            "Auto-capture: NotAPayment phrase list checked by ParserRegistry.read before any parser (#177)",
+            "Auto-capture: GmailNotification, BankEmails and HdfcEmailParser, tested on real HDFC emails with digits blanked (#180)"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.8.1",
+        date = "2026-11-28",
+        added = listOf(
+            "Budget: Repeats still due before payday, and a Daily pace that leaves room for them",
+            "Repeating: suggests repeats found in your Ledger, made a Repeat rule in one tap"
+        ),
+        changed = listOf(
+            "Daily reminder: says how many captures are waiting, and Review opens To review",
+            "Categories: Delete asks first when a Category is in use, and Undo brings it back"
+        ),
+        fixed = listOf(
+            "Add Transaction: saves on today's date when the screen was left open past midnight",
+            "Auto-capture: a saved rule no longer files captures under a Category you've removed",
+            "Budget: offers to raise spendable when Funds start mid-cycle, so Set aside isn't counted twice"
+        ),
+        developer = listOf(
+            "CurrentDate source and LogDateState replace dates read once (#22); CyclePace is the one Daily pace (#135)",
+            "Pure RepeatFinder (#98), SpendableTopUp (#156), WaitingCaptures (#161) and Dropdown usage counts (#160), tested"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.8.0",
+        date = "2026-11-27",
+        added = listOf(
+            "Funds: label money for a purpose in More > Funds, holding a whole account or a fixed amount of one",
+            "Funds: each Fund shows its holdings, this cycle's planned and transferred amounts, and its history",
+            "Funds: after a Transfer out of a Fund's account, Keep earmarked labels the money where it landed",
+            "Accounts: an Account's page shows Free next to its balance once you have a Fund",
+            "Budget: a Your money card splits your money into Funds, This cycle and Free, Account by Account",
+            "Budget: a Set aside section shows each Fund's planned contribution and what is still to transfer",
+            "Stats: tap a Fund in Saved by Fund, or in the Budget tab's Set aside, to open its page",
+            "Budget: Plan this cycle sets each Fund's planned contribution, adds a New fund, and Carry over copies them",
+            "Database Setup: a hint asks you to redeploy the script when a Backup had to skip your Funds"
+        ),
+        changed = listOf(
+            "Stats: money moved into a Fund's Account counts as Saved and money taken out comes off it, with Saved by Fund",
+            "Budget: Left to spend takes off money Set aside, and spending from a Fund's Account leaves the cycle",
+            "Budget: Start new cycle asks for your whole salary, since Set aside now comes out of it"
+        ),
+        fixed = listOf(
+            "Accounts: renaming one updates its transactions in the Sheet, and Re-send to Sheet repairs older renames",
+            "Budget: an expense dated after the Salary cycle ends no longer comes off this cycle's Left to spend"
+        ),
+        developer = listOf(
+            "Funds: glossary terms (Fund, Holding, Set aside, Free, Unallocated) and ADR-0011, Funds are labels on Account money",
+            "Funds: Room v28 adds funds, fund_holdings and fund_plans, with FundMath, FundRepository and Fund figures in CycleSummary",
+            "Funds: backed up to the Sheet's Fund tabs (script version 3) and restored on Import by Account name and cycle start date",
+            "Funds: StatsReport counts Set aside as Saved via FundMath and passes the Funds snapshot to the cycle view (#153)",
+            "Funds: budgetHome and planBuckets build the Budget and Plan state, and every Left to spend gets the Funds snapshot (#41)",
+            "Funds review: Free counts only Included holdings, releases reduce Saved, one TransactionSnapshot mapper, atomic saveFund"
+        )
+    ),
+    ChangelogRelease(
+        version = "v1.7.0",
+        date = "2026-11-27",
+        added = listOf(
+            "Web version (web folder): view and edit transactions, Stats, Budget and Accounts from a PC or iPad browser",
+            "Auto-capture: switch a capture to a Transfer, or open it in full with Edit",
+            "Auto-capture: a merchant you keep confirming as a Transfer to one Account is suggested that way next time",
+            "Auto-capture: guesses Category and Description from what you logged before, like Lunch or Tea",
+            "To review: up to 2 other guessed titles show as chips under a card, and tapping one uses it",
+            "Auto-capture: an alert from your bank's app with an unknown account number suggests your Account",
+            "To review: each Confirm sharpens the guesses on waiting captures, never changing what you picked",
+            "Auto-capture: a capture you already logged by hand says so, and Same one links it instead of adding it twice",
+            "Auto-capture: a debit and credit between your own Accounts pair up as one Transfer, even from the notification",
+            "Ledger: changing a captured transaction's Category or type teaches Auto-capture, as a Confirm would"
+        ),
+        changed = listOf(
+            "To review: captures grouped by day with Confirm day, compact rows and Ready / Needs a pick filters",
+            "To review: the bulk sheet lists Check captures that are Ready unticked, so you can tick them in too"
+        ),
+        fixed = listOf(
+            "Auto-capture: a bank alert saying \"debited ... NAME credited\" is filed as an Expense, not Income",
+            "Auto-capture: a payment to a UPI ID shows who you paid instead of Payment"
+        ),
+        developer = listOf(
+            "web/: Vite + React client on the Apps Script contract, with ported account, bucket and Stats maths, tests and a mock script",
+            "Web workflow tests and builds web/ on each change and publishes it to GitHub Pages from main",
+            "ParsingUtils.directionOf picks whichever debit/credit word comes first, shared by Generic/HDFC/Axis parsers",
+            "ParsingUtils.vpaOf reads the \"to VPA/UPI ID handle@psp\" payee for Generic/HDFC/Axis debits, tested on synthetic alerts",
+            "Merchant rules are keyed by merchant and direction and can mean a Transfer (Room 26 → 27, migration tested)",
+            "TransferPairMatcher pairs a confirmed Transfer with its other half (ADR-0006 accepted); CaptureConfirmer shares Undo",
+            "Capture predictor: pure HistoryMatch (R2), NaiveBayesCategorizer, DescriptionGuesser and AccountGuesser, unit tested",
+            "ADR-0010 \"Only a saved rule reaches High\"; guesses live in traceJson via CaptureTrace, adding no migration",
+            "CaptureIngestor.reguessPending runs after each Confirm (CaptureReguessTest); a picked Category or other Account pins the type",
+            "Pure LedgerMatcher finds the logged Transaction a capture repeats; a link is status LINKED, no migration",
+            "Pure CaptureInbox groups To review by day and builds its filters, bulk sheet and TalkBack sentence, unit tested",
+            "Pure TransferSuggestions reuses TransferPairMatcher's rules; a Split is kept in traceJson, so no migration",
+            "LedgerEditLearner in ExpenseRepository teaches rules from Category/type edits via MerchantRuleTeacher, as Confirm does",
+            "CaptureIngestor notifies High Transfer rules; CaptureActionHandler confirms them with the inbox's pairing",
+            "LedgerEditLearner teaches each rule in its own Room transaction, best effort via the shared bestEffort helper"
+        )
+    ),
+    ChangelogRelease(
         version = "v1.6.0",
         date = "2026-10-13",
         added = listOf(

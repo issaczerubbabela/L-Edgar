@@ -44,6 +44,8 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import com.issaczerubbabel.ledgar.ui.screens.BucketDetailScreen
 import com.issaczerubbabel.ledgar.ui.screens.BudgetHomeScreen
+import com.issaczerubbabel.ledgar.ui.screens.FundDetailScreen
+import com.issaczerubbabel.ledgar.ui.screens.FundsScreen
 import com.issaczerubbabel.ledgar.ui.screens.HistoryScreen
 import com.issaczerubbabel.ledgar.viewmodel.HistoryViewModel
 import com.issaczerubbabel.ledgar.ui.screens.TripExpenseScreen
@@ -80,7 +82,7 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object Log : Screen(
         "log?transactionId={transactionId}&copyTransactionId={copyTransactionId}&copyDateMode={copyDateMode}" +
             "&prefillType={prefillType}&prefillAccountId={prefillAccountId}&prefillDate={prefillDate}" +
-            "&repeatRuleId={repeatRuleId}&repeatMode={repeatMode}",
+            "&repeatRuleId={repeatRuleId}&repeatMode={repeatMode}&captureId={captureId}",
         "Log",
         Icons.Filled.AddCircle
     )
@@ -109,6 +111,8 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object Trip : Screen("trip/{tripId}", "Trip", Icons.Filled.Settings)
     object TripExpense : Screen("trip_expense/{tripId}?expenseId={expenseId}&captureId={captureId}", "TripExpense", Icons.Filled.Settings)
     object TripReview : Screen("trip_review/{tripId}", "TripReview", Icons.Filled.Settings)
+    object Funds : Screen("funds", "Funds", Icons.Filled.Settings)
+    object FundDetail : Screen("fund/{fundId}", "FundDetail", Icons.Filled.Settings)
 }
 
 private fun tripExpenseRoute(tripId: Long, expenseId: Long = 0L, captureId: Long = 0L) =
@@ -121,7 +125,9 @@ private val MORE_SUB_ROUTES = setOf(
     Screen.Trips.route,
     Screen.Trip.route,
     Screen.TripExpense.route,
-    Screen.TripReview.route
+    Screen.TripReview.route,
+    Screen.Funds.route,
+    Screen.FundDetail.route
 )
 
 private const val LOG_BASE_ROUTE = "log"
@@ -194,7 +200,9 @@ private fun logRoute(
     prefillDate: java.time.LocalDate? = null,
     /** With [repeatMode] "occurrence" (Edit & add) or "rule" (edit the Repeat rule). */
     repeatRuleId: Long? = null,
-    repeatMode: String? = null
+    repeatMode: String? = null,
+    /** Edit on a To review card: Save confirms that capture. */
+    captureId: Long? = null
 ): String {
     val params = mutableListOf<String>()
     transactionId?.let { params += "transactionId=$it" }
@@ -209,6 +217,7 @@ private fun logRoute(
         params += "repeatRuleId=$it"
         params += "repeatMode=${repeatMode.orEmpty()}"
     }
+    captureId?.let { params += "captureId=$it" }
     return if (params.isEmpty()) LOG_BASE_ROUTE else "$LOG_BASE_ROUTE?${params.joinToString("&")}" 
 }
 
@@ -220,7 +229,9 @@ val bottomNavItems = listOf(Screen.Trans, Screen.Stats, Screen.Budget, Screen.Ac
 @Composable
 fun AppNavigation(
     openAddTransaction: Boolean = false,
-    onAddTransactionOpened: () -> Unit = {}
+    onAddTransactionOpened: () -> Unit = {},
+    openCaptureInbox: Boolean = false,
+    onCaptureInboxOpened: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     // What a transaction sheet's Edit and Copy buttons open, wherever the sheet is.
@@ -371,6 +382,17 @@ fun AppNavigation(
             navController.navigate(logRoute()) { launchSingleTop = true }
         }
         onAddTransactionOpened()
+    }
+
+    // A launch that asked for To review. With App Lock on, it waits for the unlock: the lock gate
+    // would send any other screen straight back to Add Transaction.
+    LaunchedEffect(openCaptureInbox, lockConfig.enabled, appLockViewModel.isUnlocked, currentDest?.route) {
+        if (!openCaptureInbox || currentDest == null) return@LaunchedEffect
+        if (lockConfig.enabled && !appLockViewModel.isUnlocked) return@LaunchedEffect
+        if (currentDest.route != Screen.CaptureInbox.route) {
+            navController.navigate(Screen.CaptureInbox.route) { launchSingleTop = true }
+        }
+        onCaptureInboxOpened()
     }
 
     LaunchedEffect(lockConfig.enabled, appLockViewModel.isUnlocked, currentDest?.route) {
@@ -602,6 +624,10 @@ fun AppNavigation(
                     navArgument("repeatMode") {
                         type = NavType.StringType
                         defaultValue = ""
+                    },
+                    navArgument("captureId") {
+                        type = NavType.LongType
+                        defaultValue = -1L
                     }
                 )
             ) {
@@ -685,7 +711,8 @@ fun AppNavigation(
             composable(Screen.Stats.route) {
                 InsightsScreen(
                     innerPadding = innerPadding,
-                    onSetUpCycle = { navController.navigate(Screen.StartCycle.route) { launchSingleTop = true } }
+                    onSetUpCycle = { navController.navigate(Screen.StartCycle.route) { launchSingleTop = true } },
+                    onOpenFund = { fundId -> navController.navigate("fund/$fundId") { launchSingleTop = true } }
                 )
             }
             composable(Screen.Budget.route) {
@@ -699,7 +726,9 @@ fun AppNavigation(
                     },
                     onStartCycle = {
                         navController.navigate(Screen.StartCycle.route) { launchSingleTop = true }
-                    }
+                    },
+                    onOpenFund = { fundId -> navController.navigate("fund/$fundId") { launchSingleTop = true } },
+                    onManageRepeats = { navController.navigate(MoreFeatures.REPEATING_ROUTE) { launchSingleTop = true } }
                 )
             }
             composable(Screen.StartCycle.route) {
@@ -816,6 +845,9 @@ fun AppNavigation(
                     onBack = { navController.popBackStack() },
                     onAddToTrip = { tripId, captureId ->
                         navController.navigate(tripExpenseRoute(tripId, captureId = captureId)) { launchSingleTop = true }
+                    },
+                    onEdit = { captureId ->
+                        navController.navigate(logRoute(captureId = captureId)) { launchSingleTop = true }
                     }
                 )
             }
@@ -860,6 +892,24 @@ fun AppNavigation(
                     innerPadding = innerPadding,
                     onBack = { navController.popBackStack() },
                     onPosted = { navController.popBackStack() }
+                )
+            }
+            composable(Screen.Funds.route) {
+                FundsScreen(
+                    innerPadding = innerPadding,
+                    onBack = { navController.popBackStack() },
+                    onOpenFund = { fundId -> navController.navigate("fund/$fundId") { launchSingleTop = true } }
+                )
+            }
+            composable(
+                route = Screen.FundDetail.route,
+                arguments = listOf(navArgument("fundId") { type = NavType.LongType })
+            ) {
+                FundDetailScreen(
+                    innerPadding = innerPadding,
+                    onBack = { navController.popBackStack() },
+                    onEditTransaction = editTransaction,
+                    onCopyTransaction = copyTransaction
                 )
             }
             composable(Screen.CaptureSettings.route) {

@@ -1,6 +1,7 @@
 package com.issaczerubbabel.ledgar.data.repository
 
 import android.util.Log
+import com.issaczerubbabel.ledgar.capture.LedgerEditLearner
 import com.issaczerubbabel.ledgar.data.local.dao.AccountDao
 import com.issaczerubbabel.ledgar.data.bucket.BucketBackupMapper
 import com.issaczerubbabel.ledgar.data.local.dao.BudgetDao
@@ -15,6 +16,7 @@ import com.issaczerubbabel.ledgar.data.preferences.SyncStateRepository
 import com.issaczerubbabel.ledgar.data.preferences.ThemePreferenceRepository
 import com.issaczerubbabel.ledgar.data.remote.ApiService
 import com.issaczerubbabel.ledgar.data.remote.ImportRecordDto
+import com.issaczerubbabel.ledgar.sync.FundsRestorer
 import com.issaczerubbabel.ledgar.sync.MergeStep
 import com.issaczerubbabel.ledgar.sync.PulledRow
 import com.issaczerubbabel.ledgar.sync.SyncUrlNotConfiguredException
@@ -39,10 +41,12 @@ class ExpenseRepositoryImpl @Inject constructor(
     private val dropdownOptionRepository: DropdownOptionRepository,
     private val budgetDao: BudgetDao,
     private val bucketBudgetRepository: BucketBudgetRepository,
+    private val fundsRestorer: FundsRestorer,
     private val preferenceRepository: ThemePreferenceRepository,
     private val transactionSyncer: TransactionSyncer,
     private val syncStore: TransactionSyncStore,
-    private val syncState: SyncStateRepository
+    private val syncState: SyncStateRepository,
+    private val ledgerEditLearner: LedgerEditLearner
 ) : ExpenseRepository {
 
     private val importLogTag = "ExpenseImport"
@@ -52,7 +56,9 @@ class ExpenseRepositoryImpl @Inject constructor(
 
     override suspend fun getById(id: Long): ExpenseRecord? = dao.getById(id)
 
-    override suspend fun update(record: ExpenseRecord) = dao.updateKeepingSyncState(record)
+    // A captured Transaction's new type or Category teaches its merchant's rule (#143).
+    override suspend fun update(record: ExpenseRecord) =
+        ledgerEditLearner.around(listOf(record.id)) { dao.updateKeepingSyncState(record) }
 
     override suspend fun hardDeleteById(id: Long) = dao.hardDeleteById(id)
 
@@ -85,7 +91,7 @@ class ExpenseRepositoryImpl @Inject constructor(
         dao.updateTransactionsDateByIds(ids = ids, newDate = newDate)
 
     override suspend fun updateTransactionsCategoryByIds(ids: List<Long>, newCategory: String, type: String) =
-        dao.updateTransactionsCategoryByIds(ids = ids, newCategory = newCategory, type = type)
+        ledgerEditLearner.around(ids) { dao.updateTransactionsCategoryByIds(ids = ids, newCategory = newCategory, type = type) }
 
     override suspend fun updateTransactionsAssetByIds(ids: List<Long>, accountId: Long) =
         dao.updateTransactionsAssetByIds(ids = ids, accountId = accountId)
@@ -133,6 +139,10 @@ class ExpenseRepositoryImpl @Inject constructor(
             dropdownOptionRepository.overwriteAllOptions(mapped)
             mapped.size
         }
+
+        // Replacing Accounts and cycles deletes the Funds' holdings and plans with them, so the
+        // phone's Funds are kept by name first, to be put back if the Sheet has none.
+        val localFunds = fundsRestorer.keepLocal()
 
         val accountsResponse = apiService.importAccounts(
             url = scriptUrl,
@@ -205,6 +215,7 @@ class ExpenseRepositoryImpl @Inject constructor(
         }
 
         val restoredCycles = restoreBucketBudgets(scriptUrl)
+        val restoredFunds = fundsRestorer.restore(scriptUrl, localFunds)
 
         // The phone's lists now match the Sheet's, so Backups can safely write them back.
         syncState.setMergedListsFromSheet()
@@ -226,6 +237,7 @@ class ExpenseRepositoryImpl @Inject constructor(
             restoredBudgets = restoredBudgets,
             restoredCycles = restoredCycles,
             restoredAccounts = restoredAccounts,
+            restoredFunds = restoredFunds,
             conflicts = dao.observeConflicts().first().map(::toConflict)
         )
     }

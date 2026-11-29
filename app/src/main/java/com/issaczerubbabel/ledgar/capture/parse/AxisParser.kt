@@ -16,17 +16,14 @@ class AxisParser : TransactionParser {
         if (ParsingUtils.OTP.containsMatchIn(normalized)) return null
 
         val amount = ParsingUtils.amountOf(normalized) ?: return null
-        val direction = when {
-            ParsingUtils.CREDIT_WORDS.containsMatchIn(normalized) -> Direction.CREDIT
-            ParsingUtils.DEBIT_WORDS.containsMatchIn(normalized) -> Direction.DEBIT
-            else -> return null
-        }
+        val direction = ParsingUtils.directionOf(normalized) ?: return null
 
         val narration = UPI_NARRATION.find(normalized)
         return ParsedTxn(
             amount = amount,
             direction = direction,
-            merchantRaw = narration?.groupValues?.get(2)?.trim(),
+            merchantRaw = narration?.groupValues?.get(2)?.trim()
+                ?: ParsingUtils.vpaOf(normalized).takeIf { direction == Direction.DEBIT },
             accountHint = ParsingUtils.ACCOUNT.find(normalized)?.groupValues?.get(1),
             refNumber = narration?.groupValues?.get(1)
                 ?: ParsingUtils.REF.find(normalized)?.groupValues?.get(1),

@@ -7,22 +7,34 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.issaczerubbabel.ledgar.capture.CaptureConfirmation
+import com.issaczerubbabel.ledgar.capture.CaptureConfirmer
+import com.issaczerubbabel.ledgar.capture.CaptureDraftHandoff
+import com.issaczerubbabel.ledgar.capture.notify.displayTitle
 import com.issaczerubbabel.ledgar.data.bucket.BucketPreview
 import com.issaczerubbabel.ledgar.data.bucket.BucketPreviewCalculator
 import com.issaczerubbabel.ledgar.data.bucket.BucketPreviewContext
 import com.issaczerubbabel.ledgar.data.bucket.BucketPreviewSource
 import com.issaczerubbabel.ledgar.data.local.entity.AccountRecord
+import com.issaczerubbabel.ledgar.data.local.entity.CapturedTransaction
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.data.local.entity.RecurringRule
 import com.issaczerubbabel.ledgar.data.preferences.ReminderPreferences
 import com.issaczerubbabel.ledgar.data.repository.AccountRepository
+import com.issaczerubbabel.ledgar.data.repository.CaptureRepository
 import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepository
 import com.issaczerubbabel.ledgar.data.repository.ExpenseRepository
+import com.issaczerubbabel.ledgar.data.repository.FundRepository
+import com.issaczerubbabel.ledgar.data.repository.HoldingResult
+import com.issaczerubbabel.ledgar.fund.EarmarkOffer
+import com.issaczerubbabel.ledgar.fund.KeepEarmarked
+import com.issaczerubbabel.ledgar.util.formatRupees
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepository
 import com.issaczerubbabel.ledgar.data.repository.UndoableActions
 import com.issaczerubbabel.ledgar.ledger.Ledger
 import com.issaczerubbabel.ledgar.sync.SyncScheduler
 import com.issaczerubbabel.ledgar.sync.SyncStatus
+import com.issaczerubbabel.ledgar.util.CurrentDate
 import com.issaczerubbabel.ledgar.util.DescriptionSuggestion
 import com.issaczerubbabel.ledgar.util.DescriptionSuggestions
 import com.issaczerubbabel.ledgar.util.KeypadAction
@@ -45,6 +57,7 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.async
 import kotlinx.coroutines.launch
 import java.time.LocalDate
 import javax.inject.Inject
@@ -62,7 +75,12 @@ class LogViewModel @Inject constructor(
     private val reminderPreferences: ReminderPreferences,
     bucketPreviewSource: BucketPreviewSource,
     private val savedStateHandle: SavedStateHandle,
-    private val undoableActions: UndoableActions
+    private val undoableActions: UndoableActions,
+    private val captureRepository: CaptureRepository,
+    private val captureConfirmer: CaptureConfirmer,
+    private val captureDraftHandoff: CaptureDraftHandoff,
+    private val fundRepository: FundRepository,
+    private val currentDate: CurrentDate
 ) : ViewModel() {
 
     val accounts: StateFlow<List<AccountRecord>> = accountRepository
@@ -82,25 +100,39 @@ class LogViewModel @Inject constructor(
     val bucketContext: StateFlow<BucketPreviewContext?> = bucketPreviewSource.context
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
 
-    private val selectedDateState = mutableStateOf(
-        savedStateHandle.get<String>(KEY_SELECTED_DATE)?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-            ?: LocalDate.now()
+    /** Today's date, moving on at midnight while the screen is open. */
+    var today by mutableStateOf(currentDate.now())
+        private set
+
+    private var dateState by mutableStateOf(
+        LogDateState.restore(
+            savedDate = savedStateHandle.get<String>(KEY_SELECTED_DATE),
+            pinned = savedStateHandle.get<Boolean>(KEY_DATE_PINNED) ?: false,
+            settled = savedStateHandle.get<Boolean>(KEY_DATE_SETTLED) ?: false
+        )
     )
 
-    /** The date shown on the date pill. Set through [pickDate], not assigned directly, so a picked date can be pinned. */
-    var selectedDate: LocalDate
-        get() = selectedDateState.value
-        private set(value) {
-            selectedDateState.value = value
-            savedStateHandle[KEY_SELECTED_DATE] = value.toString()
-        }
+    /**
+     * The date shown on the date pill: today, unless the user picked another date with [pickDate]
+     * or the screen was opened on one (editing, copying, a Repeat rule, a capture, the Calendar).
+     */
+    val selectedDate: LocalDate get() = dateState.dateOn(today)
 
-    /** True once the user has explicitly picked a date other than today on this screen; kept across a save. */
-    private var datePinned: Boolean = savedStateHandle.get<Boolean>(KEY_DATE_PINNED) ?: false
-        set(value) {
-            field = value
-            savedStateHandle[KEY_DATE_PINNED] = value
-        }
+    /** Keeps only a pinned date in SavedStateHandle, so a restored screen never brings back an old today. */
+    private fun updateDateState(next: LogDateState) {
+        dateState = next
+        if (next.pinned) savedStateHandle[KEY_SELECTED_DATE] = next.fixedDate.toString()
+        else savedStateHandle.remove<String>(KEY_SELECTED_DATE)
+        savedStateHandle[KEY_DATE_PINNED] = next.pinned
+        savedStateHandle[KEY_DATE_SETTLED] = next.settled
+    }
+
+    /**
+     * After a new Transfer out of a Fund's whole Account, the offer to keep that money earmarked
+     * where it landed (ADR-0011). The save snackbar shows it with a "Keep earmarked" action.
+     */
+    var earmarkOffer by mutableStateOf<EarmarkOffer?>(null)
+        private set
 
     /** The date the last successful save landed on, for the "Saved to <date>" snackbar. */
     var lastSavedDate by mutableStateOf<LocalDate?>(null)
@@ -141,13 +173,28 @@ class LogViewModel @Inject constructor(
 
     private var editingRecordId: Long? = null
 
+    /**
+     * Opened with Edit on a To review card: Save is that capture's Confirm, with the same learning,
+     * Transfer pairing and Undo, and Back leaves it waiting.
+     */
+    val captureId: Long? = savedStateHandle.get<Long>("captureId")?.takeIf { it > 0L }
+    val isCaptureMode: Boolean get() = captureId != null
+    private var capture by mutableStateOf<CapturedTransaction?>(null)
+
+    /** The "Always use this for <merchant>" box, offered only for a capture with a merchant. */
+    var alwaysUse by mutableStateOf(false)
+
+    /** The merchant's name for the "Always use this" box, or null when it can't be offered. */
+    val alwaysUseMerchant: String?
+        get() = capture?.takeIf { !it.merchantNorm.isNullOrBlank() }?.displayTitle()
+
     /** The record being edited, as first loaded: its amount is already in its bucket's spend. */
     private var editingOriginal by mutableStateOf<ExpenseRecord?>(null)
     private var hasStartedSyncObserver = false
     val isEditMode: Boolean get() = editingRecordId != null
 
-    /** Editing, or one of the Repeat modes: the screen closes after Save instead of starting another. */
-    val closesAfterSave: Boolean get() = isEditMode || repeatEditMode != RepeatEditMode.None
+    /** Editing, a capture, or one of the Repeat modes: the screen closes after Save instead of starting another. */
+    val closesAfterSave: Boolean get() = isEditMode || isCaptureMode || repeatEditMode != RepeatEditMode.None
 
     init {
         val navId = savedStateHandle.get<Long>("transactionId")
@@ -155,7 +202,11 @@ class LogViewModel @Inject constructor(
         val copyTransactionId = savedStateHandle.get<Long>("copyTransactionId")?.takeIf { it > 0L }
         val copyDateMode = savedStateHandle.get<String>("copyDateMode") ?: "original"
 
-        if (repeatEditMode != RepeatEditMode.None) {
+        viewModelScope.launch { currentDate.today.collect { today = it } }
+
+        if (captureId != null) {
+            viewModelScope.launch { loadCapture(captureId) }
+        } else if (repeatEditMode != RepeatEditMode.None) {
             viewModelScope.launch { loadRepeatRule(savedStateHandle.get<Long>("repeatRuleId") ?: return@launch) }
         } else if (editingRecordId != null) {
             viewModelScope.launch {
@@ -165,7 +216,7 @@ class LogViewModel @Inject constructor(
                     return@launch
                 }
                 editingOriginal = record
-                selectedDate = runCatching { LocalDate.parse(record.date) }.getOrDefault(LocalDate.now())
+                updateDateState(dateState.load(runCatching { LocalDate.parse(record.date) }.getOrNull()))
                 selectedType = record.type
                 selectedCategory = record.category
                 selectedAccountId = when (record.type) {
@@ -191,11 +242,11 @@ class LogViewModel @Inject constructor(
                 else selectedAccountId = prefillAccountId
             }
             // From the Calendar's "Add on <day>": that date for this Transaction only. Not pinned, so the
-            // next one after saving starts on today again. Not reapplied over a date restored after
-            // the process was killed.
-            savedStateHandle.get<String>("prefillDate")?.takeIf { it.isNotBlank() && !savedStateHandle.contains(KEY_SELECTED_DATE) }
+            // next one after saving starts on today again. Not reapplied over a date the user picked,
+            // or after a save, when the screen comes back after the process was killed.
+            savedStateHandle.get<String>("prefillDate")?.takeIf { it.isNotBlank() }
                 ?.let { runCatching { LocalDate.parse(it) }.getOrNull() }
-                ?.let { selectedDate = it }
+                ?.let { updateDateState(dateState.prefill(it)) }
         } else {
             viewModelScope.launch {
                 val source = repository.getById(copyTransactionId)
@@ -204,11 +255,13 @@ class LogViewModel @Inject constructor(
                     return@launch
                 }
 
-                selectedDate = if (copyDateMode.equals("today", ignoreCase = true)) {
-                    LocalDate.now()
-                } else {
-                    runCatching { LocalDate.parse(source.date) }.getOrDefault(LocalDate.now())
-                }
+                // Copy to today follows today, like a new Transaction.
+                updateDateState(
+                    dateState.load(
+                        if (copyDateMode.equals("today", ignoreCase = true)) null
+                        else runCatching { LocalDate.parse(source.date) }.getOrNull()
+                    )
+                )
 
                 // Only Reconcile creates Balance adjustments, so a copy of one starts as an Expense.
                 val isAdjustment = source.type == TransactionType.ADJUSTMENT
@@ -230,6 +283,29 @@ class LogViewModel @Inject constructor(
         }
     }
 
+    /** Fills the form from the capture, with the choices its card already had. */
+    private suspend fun loadCapture(id: Long) {
+        val found = captureRepository.getById(id)
+        if (found == null || found.status !in CaptureForm.WAITING) {
+            errorMessage = "This capture was already confirmed or dismissed"
+            return
+        }
+        capture = found
+        val form = CaptureForm.prefill(found, captureDraftHandoff.take(id), captureRepository.titleFor(found))
+        updateDateState(dateState.prefill(form.date))
+        selectedType = form.type
+        selectedCategory = form.category
+        selectedAccountId = form.accountId
+        selectedFromAccountId = form.fromAccountId
+        selectedToAccountId = form.toAccountId
+        categoryChosenByUser = form.category.isNotBlank()
+        accountChosenByUser = form.accountId != null
+        description = form.description
+        amount = if (form.amount % 1.0 == 0.0) form.amount.toLong().toString() else form.amount.toString()
+        remarks = ""
+        alwaysUse = form.alwaysUse
+    }
+
     /** Fills the form from the rule's template, dated on its due occurrence (or its next date, for the rule). */
     private suspend fun loadRepeatRule(ruleId: Long) {
         val rule = recurringRepository.getById(ruleId)
@@ -240,7 +316,7 @@ class LogViewModel @Inject constructor(
         repeatRule = rule
         val next = LocalDate.parse(rule.nextDate)
         repeatOccurrenceDate = next
-        if (!savedStateHandle.contains(KEY_SELECTED_DATE)) selectedDate = next
+        updateDateState(dateState.prefill(next))
         selectedType = rule.type
         selectedCategory = rule.category
         selectedAccountId = if (rule.type == TransactionType.TRANSFER) null else rule.accountId
@@ -273,13 +349,21 @@ class LogViewModel @Inject constructor(
             if (selectedAccountId == null) { errorMessage = "Select an account"; return }
         }
 
+        // Today as it is now, not when the screen opened: right even if the screen never redrew past midnight.
+        val saveDate = dateState.dateOn(currentDate.now())
+
+        if (isCaptureMode) {
+            capture?.let { confirmCapture(it, parsedAmount, saveDate) }
+            return
+        }
+
         viewModelScope.launch {
             val baseRecord = editingRecordId?.let { repository.getById(it) }
             val accountNameById = accounts.value.associate { it.id to it.accountName }
 
             var record = ExpenseRecord(
                 id = baseRecord?.id ?: 0,
-                date = selectedDate.toString(),
+                date = saveDate.toString(),
                 type = selectedType,
                 category = if (selectedType == TransactionType.TRANSFER) TransactionType.TRANSFER else selectedCategory,
                 description = description,
@@ -322,23 +406,23 @@ class LogViewModel @Inject constructor(
                         toAccountId = record.toAccountId,
                         frequency = frequency,
                         interval = repeatInterval,
-                        anchorDay = RepeatSchedule.anchorDayFor(frequency, selectedDate),
-                        nextDate = selectedDate.toString()
+                        anchorDay = RepeatSchedule.anchorDayFor(frequency, saveDate),
+                        nextDate = saveDate.toString()
                     )
                 )
                 saveSuccess = true
                 return@launch
             }
             if (repeatEditMode == RepeatEditMode.Occurrence && rule != null) {
-                recurringRepository.saveEditedOccurrence(rule.id, repeatOccurrenceDate ?: selectedDate, record)
-                reminderPreferences.markLoggedToday(LocalDate.now().toEpochDay())
+                recurringRepository.saveEditedOccurrence(rule.id, repeatOccurrenceDate ?: saveDate, record)
+                reminderPreferences.markLoggedToday(currentDate.now().toEpochDay())
                 saveSuccess = true
                 return@launch
             }
 
             val frequency = repeatFrequency
             if (!isEditMode && frequency != null) {
-                val anchorDay = RepeatSchedule.anchorDayFor(frequency, selectedDate)
+                val anchorDay = RepeatSchedule.anchorDayFor(frequency, saveDate)
                 val ruleId = recurringRepository.createRule(
                     RecurringRule(
                         type = record.type,
@@ -353,8 +437,8 @@ class LogViewModel @Inject constructor(
                         interval = repeatInterval,
                         anchorDay = anchorDay,
                         startDate = record.date,
-                        nextDate = RecurrenceCalculator.nextAfter(selectedDate, frequency, repeatInterval, anchorDay).toString(),
-                        createdAt = LocalDate.now().toString()
+                        nextDate = RecurrenceCalculator.nextAfter(saveDate, frequency, repeatInterval, anchorDay).toString(),
+                        createdAt = currentDate.now().toString()
                     )
                 )
                 record = record.copy(recurringRuleId = ruleId)
@@ -365,13 +449,41 @@ class LogViewModel @Inject constructor(
             } else {
                 repository.save(record)
                 // A backdated entry logged tonight still counts as logged today.
-                reminderPreferences.markLoggedToday(LocalDate.now().toEpochDay())
+                reminderPreferences.markLoggedToday(currentDate.now().toEpochDay())
             }
 
             if (!isEditMode) {
-                lastSavedDate = selectedDate
+                earmarkOffer = if (record.type == TransactionType.TRANSFER) {
+                    KeepEarmarked.offerFor(record, fundRepository.getSnapshot(), accountNameById)
+                } else {
+                    null
+                }
+                lastSavedDate = saveDate
                 resetForm()
             }
+            saveSuccess = true
+        }
+    }
+
+    /** Save from a capture is its Confirm, offering Undo on To review once this screen closes. */
+    private fun confirmCapture(capture: CapturedTransaction, parsedAmount: Double, date: LocalDate) {
+        val edits = CaptureForm.toEdits(
+            capture = capture,
+            type = selectedType,
+            category = selectedCategory,
+            accountId = selectedAccountId,
+            fromAccountId = selectedFromAccountId,
+            toAccountId = selectedToAccountId,
+            // Left empty, the Description is the bank's own text, as on the card.
+            description = description.trim().ifEmpty { capture.displayTitle() },
+            remarks = remarks,
+            amount = parsedAmount,
+            date = date,
+            alwaysUse = alwaysUse && alwaysUseMerchant != null
+        ) ?: run { errorMessage = "Select an account"; return }
+        val accountNames = accounts.value.associate { it.id to it.accountName }
+        viewModelScope.launch {
+            captureConfirmer.confirm(listOf(CaptureConfirmation(capture, edits, edits.description)), accountNames)
             saveSuccess = true
         }
     }
@@ -383,8 +495,7 @@ class LogViewModel @Inject constructor(
 
     /** Called when the user picks a date from the date pill's picker. */
     fun pickDate(date: LocalDate) {
-        selectedDate = date
-        datePinned = date != LocalDate.now()
+        updateDateState(dateState.pick(date, currentDate.now()))
     }
 
     fun deleteCurrent() {
@@ -404,6 +515,21 @@ class LogViewModel @Inject constructor(
     }
 
     fun resetSaveSuccess() { saveSuccess = false }
+
+    fun clearEarmarkOffer() { earmarkOffer = null }
+
+    /** Adds or raises the Fund's fixed holding where [offer]'s money landed. Says what it did, for the snackbar. */
+    suspend fun keepEarmarked(offer: EarmarkOffer): String {
+        // In the ViewModel's scope, so the holding is saved even if the screen stops waiting.
+        val result = viewModelScope.async {
+            fundRepository.saveHolding(KeepEarmarked.holdingFor(offer, fundRepository.getSnapshot()))
+        }.await()
+        return if (result is HoldingResult.Saved) {
+            "Kept ${formatRupees(offer.amount)} of ${offer.toAccountName} for ${offer.fundName}"
+        } else {
+            "Couldn't keep it earmarked: ${offer.toAccountName} is held by another Fund"
+        }
+    }
     fun clearError() { errorMessage = null }
 
     fun retrySync() {
@@ -430,8 +556,15 @@ class LogViewModel @Inject constructor(
         categoryChosenByUser = true
     }
 
-    /** Switching type clears the Category and Accounts, and with them the user's choices. */
+    /**
+     * Switching type clears the Category and Accounts, and with them the user's choices. A
+     * capture keeps its own Account, on the side the bank's direction puts it.
+     */
     fun selectType(type: String) {
+        val captured = capture
+        val captureSide = captured?.let {
+            CaptureForm.captureSideAccountId(it, selectedType, selectedAccountId, selectedFromAccountId, selectedToAccountId)
+        }
         selectedType = type
         selectedCategory = if (type == TransactionType.TRANSFER) TransactionType.TRANSFER else ""
         selectedAccountId = null
@@ -439,6 +572,12 @@ class LogViewModel @Inject constructor(
         selectedToAccountId = null
         categoryChosenByUser = false
         accountChosenByUser = false
+        if (captured != null && captureSide != null) {
+            val placed = CaptureForm.place(captured, type, captureSide, otherAccountId = null)
+            selectedAccountId = placed.accountId
+            selectedFromAccountId = placed.fromAccountId
+            selectedToAccountId = placed.toAccountId
+        }
     }
 
     // Bumped after each save, so the Description just used is offered next time.
@@ -459,7 +598,7 @@ class LogViewModel @Inject constructor(
         accounts
     ) { (type, uses), query, expense, income, accountList ->
         val categories = if (type == TransactionType.INCOME) income else expense
-        DescriptionSuggestions.suggest(uses, query, categories.toSet(), accountList.map { it.id }.toSet(), LocalDate.now())
+        DescriptionSuggestions.suggest(uses, query, categories.toSet(), accountList.map { it.id }.toSet(), currentDate.now())
             .filterNot { it.description.equals(query.trim(), ignoreCase = true) }
     }.flowOn(Dispatchers.Default)
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -505,7 +644,7 @@ class LogViewModel @Inject constructor(
     }
 
     private fun resetForm() {
-        if (!datePinned) selectedDate = LocalDate.now()
+        updateDateState(dateState.afterSave())
         selectedType = TransactionType.EXPENSE
         selectedCategory = ""
         selectedAccountId = null
@@ -530,6 +669,7 @@ class LogViewModel @Inject constructor(
     private companion object {
         const val KEY_SELECTED_DATE = "logSelectedDate"
         const val KEY_DATE_PINNED = "logDatePinned"
+        const val KEY_DATE_SETTLED = "logDateSettled"
     }
 }
 

@@ -30,11 +30,15 @@ import androidx.room.PrimaryKey
 )
 data class CapturedTransaction(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
-    /** Comma-separated capture sources that produced or merged into this row: NOTIF, SMS, EMAIL. */
+    /**
+     * [sources], [sender], [rawText], [rawHash] and [capturedAt] are the first Alert's, the one that
+     * made this capture. Every Alert, that one included, is a [CaptureAlert]; the other columns are
+     * what the Alerts say together (`AlertMerge`).
+     */
     val sources: String,
     val sender: String,
     val rawText: String,
-    /** sha256 of source+sender+normalized text; the unique index is same-source dedupe. */
+    /** sha256 of source+sender+normalized text; [CaptureAlert.rawHash] is the dedupe that counts. */
     val rawHash: String,
     val capturedAt: Long,
     val txnTime: Long,
@@ -46,12 +50,26 @@ data class CapturedTransaction(
     val accountHint: String? = null,
     val accountId: Long? = null,
     val refNumber: String? = null,
-    val suggestedType: String? = null, // Expense | Income
+    val suggestedType: String? = null, // Expense | Income | Transfer
+    /** Null for a suggested Transfer, which suggests [suggestedToAccountId] instead. */
     val suggestedCategory: String? = null,
     val confidence: Double = 0.0,
     val decidedBy: String? = null,
     val traceJson: String? = null,
-    val status: String = "PENDING", // PENDING | CONFIRMED | DISMISSED | DUPLICATE | POSSIBLE_DUPLICATE | TRIP
+    /**
+     * PENDING | CONFIRMED | DISMISSED | DUPLICATE | POSSIBLE_DUPLICATE | TRIP | PAIRED | LINKED. PAIRED
+     * is the other half of a confirmed Transfer (ADR-0006): it shares that Transfer's [confirmedExpenseId].
+     * LINKED is the user's Same one: the alert for a Transaction already logged, whose id it holds in
+     * [confirmedExpenseId] without writing a new one. POSSIBLE_DUPLICATE waits like PENDING but matched a
+     * logged Transaction when it arrived, so it was never notified; the inbox re-matches every waiting
+     * capture live either way.
+     */
+    val status: String = "PENDING",
     val confirmedExpenseId: Long? = null,
-    val finalCategory: String? = null
+    val finalCategory: String? = null,
+    /**
+     * A suggested Transfer's other Account, from a Merchant rule: the To-account of a debit, the
+     * From-account of a credit. Not a foreign key, so it can point at a deleted Account; check it.
+     */
+    val suggestedToAccountId: Long? = null
 )

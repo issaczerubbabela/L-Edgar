@@ -38,6 +38,9 @@ class CycleSummaryBuilderTest {
         today: LocalDate = this.today
     ) = CycleSummaryBuilder.build(cycle, buckets, assignments, records, today)
 
+    /** The Daily pace with no Repeat rules: Left to spend over the days left ([CyclePace]). */
+    private fun paceOf(summary: CycleSummary) = CyclePace.of(summary, emptyList(), today).dailyPace
+
     @Test
     fun routesSpendIntoBucketsAndCollectsTheRestAsUnbucketed() {
         val summary = build(
@@ -138,6 +141,48 @@ class CycleSummaryBuilderTest {
     }
 
     @Test
+    fun aRunningCycleLeavesAnExpenseDatedAfterItsEndAndTodayForLater() {
+        // Next month's rent logged early must not come off this cycle's Left to spend.
+        val summary = build(
+            buckets = listOf(bucket(1, "Essentials", 18000.0)),
+            assignments = listOf(route(1, "Rent")),
+            records = listOf(expense("2026-09-01", "Rent", 100.0), expense("2026-09-26", "Rent", 14000.0))
+        )
+
+        assertEquals(100.0, summary.totalSpent, 0.0)
+        assertEquals(100.0, summary.buckets.single().spent, 0.0)
+        assertEquals(70000.0 - 100.0, summary.leftToSpend, 0.0)
+        assertEquals((70000.0 - 100.0) / 12, paceOf(summary), 0.0001)
+    }
+
+    @Test
+    fun aRunningCycleCountsAnExpenseLaterInTheCycleThanToday() {
+        val summary = build(
+            buckets = listOf(bucket(1, "Essentials", 18000.0)),
+            assignments = listOf(route(1, "Utilities")),
+            records = listOf(expense("2026-09-20", "Utilities", 1500.0))
+        )
+
+        assertEquals(1500.0, summary.totalSpent, 0.0)
+    }
+
+    @Test
+    fun anOverdueCycleStopsAtToday() {
+        val summary = build(
+            buckets = listOf(bucket(1, "Food", 5000.0)),
+            assignments = listOf(route(1, "Food")),
+            records = listOf(
+                expense("2026-09-25", "Food", 100.0),
+                expense("2026-09-28", "Food", 200.0),
+                expense("2026-09-30", "Food", 400.0)
+            ),
+            today = LocalDate.of(2026, 9, 29)
+        )
+
+        assertEquals(300.0, summary.totalSpent, 0.0)
+    }
+
+    @Test
     fun aClosedCycleStopsAtItsEndDate() {
         val summary = build(
             cycle = cycle(closedAt = "2026-09-26"),
@@ -190,7 +235,7 @@ class CycleSummaryBuilderTest {
         // 70000 - 45620 = 24380 left, 12 days remain after the 13th.
         assertEquals(24380.0, summary.leftToSpend, 0.0)
         assertEquals(12, summary.daysLeft)
-        assertEquals(24380.0 / 12, summary.dailyPace, 0.0001)
+        assertEquals(24380.0 / 12, paceOf(summary), 0.0001)
     }
 
     @Test
@@ -204,8 +249,8 @@ class CycleSummaryBuilderTest {
             records = listOf(expense("2026-09-01", "Food", 80000.0))
         )
 
-        assertEquals(0.0, overdue.dailyPace, 0.0)
-        assertEquals(0.0, overspent.dailyPace, 0.0)
+        assertEquals(0.0, paceOf(overdue), 0.0)
+        assertEquals(0.0, paceOf(overspent), 0.0)
     }
 
     @Test
@@ -217,7 +262,7 @@ class CycleSummaryBuilderTest {
         )
 
         assertEquals(0, summary.daysLeft)
-        assertEquals(10000.0, summary.dailyPace, 0.0)
+        assertEquals(10000.0, paceOf(summary), 0.0)
     }
 
     @Test

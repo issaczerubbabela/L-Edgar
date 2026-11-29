@@ -20,6 +20,38 @@ internal object ParsingUtils {
 
     val OTP = Regex("""\b(otp|one time password)\b""", RegexOption.IGNORE_CASE)
 
+    /**
+     * Indian bank alerts lead with what happened to the user's own account, then mention the
+     * counterparty afterwards (e.g. "Acct XX123 debited for Rs 240; ZOMATO credited"), but a
+     * credited-to-you alert can equally be worded the other way round ("credited ... debited
+     * from"). Whichever of [DEBIT_WORDS] or [CREDIT_WORDS] occurs first in the text wins; null if
+     * neither matches.
+     */
+    fun directionOf(text: String): Direction? {
+        val debitAt = DEBIT_WORDS.find(text)?.range?.first
+        val creditAt = CREDIT_WORDS.find(text)?.range?.first
+        return when {
+            debitAt == null && creditAt == null -> null
+            debitAt == null -> Direction.CREDIT
+            creditAt == null -> Direction.DEBIT
+            debitAt <= creditAt -> Direction.DEBIT
+            else -> Direction.CREDIT
+        }
+    }
+
+    /**
+     * "to VPA swiggy.stores@axb", "to UPI ID 9876543210@ybl", "to zomato@okhdfcbank". The handle
+     * must contain "@", so the bank's own "SMS BLOCK ... to <number>" footer never matches, and a
+     * domain after it (".com", ".net") marks an email address rather than a VPA.
+     */
+    private val VPA = Regex(
+        """\bto\s+(?:(?:vpa|upi\s*id)\s*[:\-]?\s*)?([A-Za-z0-9][A-Za-z0-9._\-]*@[A-Za-z][A-Za-z0-9]*)\b(?!\.[A-Za-z])""",
+        RegexOption.IGNORE_CASE
+    )
+
+    /** The VPA a payment was sent to, as written in the alert, or null if it names none. */
+    fun vpaOf(text: String): String? = VPA.find(text)?.groupValues?.get(1)
+
     /** Matches "A/C *1234", "A/c 1234", "a/c no. XXXXXXXX1234", "Card XX9876", etc. */
     val ACCOUNT = Regex(
         """(?:a\/?c(?:\s*no\.?)?|acct|card)\s*(?:no\.?)?\s*[x*]*(\d{3,4})\b""",
@@ -50,10 +82,15 @@ internal object ParsingUtils {
     fun dateOf(text: String): LocalDate? {
         val match = DATE.find(text) ?: return null
         val (day, monthText, yearText) = match.destructured
-        val month = monthText.toIntOrNull() ?: (MONTHS.indexOf(monthText.lowercase()) + 1).takeIf { it > 0 } ?: return null
-        val year = yearText.toInt().let { if (yearText.length == 2) 2000 + it else it }
+        return dateOf(day, monthText, yearText)
+    }
+
+    /** "18", "Nov" or "11", "2026" or "26" as a date, or null if it is not a real one. */
+    fun dateOf(day: String, monthText: String, yearText: String): LocalDate? {
+        val month = monthText.toIntOrNull() ?: (MONTHS.indexOf(monthText.take(3).lowercase()) + 1).takeIf { it > 0 } ?: return null
+        val year = yearText.toIntOrNull()?.let { if (yearText.length == 2) 2000 + it else it } ?: return null
         return try {
-            LocalDate.of(year, month, day.toInt())
+            LocalDate.of(year, month, day.toIntOrNull() ?: return null)
         } catch (e: DateTimeException) {
             null
         }
