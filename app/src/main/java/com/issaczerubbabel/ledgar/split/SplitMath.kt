@@ -78,6 +78,21 @@ object SplitMath {
         rupees(effectiveExpensePaise(totalPaidPaise, repaidPaise))
 
     /**
+     * True when the amount typed on a split Expense ([loggedPaise]) no longer matches what the split
+     * says is logged: saving it as is would leave the two disagreeing until the next repayment
+     * silently overwrote the typed amount.
+     */
+    fun needsRebalance(draft: SplitDraft, loggedPaise: Long): Boolean =
+        loggedPaise != draft.effectiveExpensePaise
+
+    /**
+     * The split's new total for a typed logged amount: the amount field shows what is still logged
+     * (total less repayments), so repayments already received are added back.
+     */
+    fun totalForLoggedAmount(draft: SplitDraft, loggedPaise: Long): Long =
+        loggedPaise.coerceAtLeast(0L) + draft.repaidPaise
+
+    /**
      * Splits [totalPaidPaise] equally across [otherNames] (plus the user when [includeSelf] is true).
      * Any leftover paise are distributed 1 paisa each from the start so the shares sum to [totalPaidPaise]
      * exactly. Existing paid states in [existingPaidByIndex] are clamped to each new share.
