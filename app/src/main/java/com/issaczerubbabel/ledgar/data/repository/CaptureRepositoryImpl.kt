@@ -24,7 +24,10 @@ import com.issaczerubbabel.ledgar.data.local.entity.CapturedTransaction
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.data.local.entity.MerchantRule
 import com.issaczerubbabel.ledgar.data.local.entity.MerchantRuleKey
+import com.issaczerubbabel.ledgar.data.local.entity.TransactionSplitRecord
+import com.issaczerubbabel.ledgar.data.local.entity.TransactionSplitShareRecord
 import com.issaczerubbabel.ledgar.data.local.entity.UnparsedAlert
+import com.issaczerubbabel.ledgar.split.SplitMath
 import com.issaczerubbabel.ledgar.util.TransactionType
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
@@ -94,6 +97,12 @@ class CaptureRepositoryImpl @Inject constructor(
         val amount = edits.amount ?: capture.amount
         require(amount > 0) { "A capture's amount must be positive" }
 
+        val splitDraft = edits.splitDraft?.takeIf { edits.type == TransactionType.EXPENSE }
+        if (splitDraft != null) {
+            require(SplitMath.validate(splitDraft) == null) { "A split draft must add up to the total amount" }
+        }
+        val loggedAmount = splitDraft?.let { SplitMath.rupees(it.effectiveExpensePaise) } ?: amount
+
         val date = edits.date ?: Instant.ofEpochMilli(capture.txnTime).atZone(ZoneId.systemDefault()).toLocalDate()
         val isDebit = capture.direction != "CREDIT"
         val (fromAccountId, toAccountId) = when (edits.type) {
@@ -108,7 +117,7 @@ class CaptureRepositoryImpl @Inject constructor(
                 type = edits.type,
                 category = category,
                 description = edits.description,
-                amount = amount,
+                amount = loggedAmount,
                 accountId = if (isTransfer) null else edits.accountId,
                 remarks = edits.remarks,
                 fromAccountId = fromAccountId,
@@ -117,6 +126,34 @@ class CaptureRepositoryImpl @Inject constructor(
                 syncAction = "INSERT"
             )
         )
+        if (splitDraft != null) {
+            val now = System.currentTimeMillis()
+            val splitDao = database.transactionSplitDao()
+            val splitId = splitDao.insertSplit(
+                TransactionSplitRecord(
+                    expenseId = expenseId,
+                    totalPaidPaise = splitDraft.totalPaidPaise,
+                    selfSharePaise = splitDraft.selfSharePaise,
+                    splitMode = splitDraft.mode.name,
+                    createdAt = now
+                )
+            )
+            splitDao.insertShares(
+                splitDraft.shares.mapIndexed { index, share ->
+                    val clampedPaid = share.paidPaise.coerceIn(0L, share.sharePaise)
+                    TransactionSplitShareRecord(
+                        splitId = splitId,
+                        personName = share.personName.trim().ifEmpty { "Person ${index + 1}" },
+                        sharePaise = share.sharePaise,
+                        paidPaise = clampedPaid,
+                        paidAt = if (clampedPaid > 0L) (share.paidAt ?: now) else null,
+                        locked = share.locked,
+                        displayOrder = index,
+                        linkedCaptureId = null
+                    )
+                }
+            )
+        }
         captureDao.markConfirmed(captureId, expenseId, category)
 
         // ADR-0006: the other half of the Transfer is resolved with it, only when it's unambiguous.

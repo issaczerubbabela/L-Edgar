@@ -40,6 +40,9 @@ import com.issaczerubbabel.ledgar.ui.components.NumericKeypad
 import com.issaczerubbabel.ledgar.ui.components.OptionPickerSheet
 import com.issaczerubbabel.ledgar.ui.components.PickerOption
 import com.issaczerubbabel.ledgar.ui.components.SingleDatePickerDialog
+import com.issaczerubbabel.ledgar.ui.components.SplitEditorSheet
+import com.issaczerubbabel.ledgar.split.SplitMath
+import com.issaczerubbabel.ledgar.util.formatRupeesExact
 import com.issaczerubbabel.ledgar.util.DescriptionSuggestion
 import com.issaczerubbabel.ledgar.util.RecurrenceCalculator
 import com.issaczerubbabel.ledgar.util.RecurrenceFrequency
@@ -59,6 +62,7 @@ private sealed interface LogSheet {
     data class Account(val target: AccountTarget) : LogSheet
     data object Note : LogSheet
     data object Repeat : LogSheet
+    data object Split : LogSheet
 }
 
 /** [PickerOption.key] for each Repeat choice; "NEVER" carries no frequency. */
@@ -99,6 +103,7 @@ fun LogScreen(
     val incomeCategories by vm.incomeCategories.collectAsStateWithLifecycle()
     val descriptionSuggestions by vm.descriptionSuggestions.collectAsStateWithLifecycle()
     val bucketContext by vm.bucketContext.collectAsStateWithLifecycle()
+    val recentSplitPeople by vm.recentSplitPeople.collectAsStateWithLifecycle()
 
     BackHandler(
         enabled = !showDatePicker && activeSheet == null,
@@ -210,6 +215,24 @@ fun LogScreen(
                 modifier = Modifier.weight(1f)
             )
 
+            vm.splitDraft?.takeIf { vm.selectedType == TransactionType.EXPENSE }?.let { split ->
+                Surface(
+                    color = MaterialTheme.colorScheme.secondaryContainer,
+                    shape = MaterialTheme.shapes.small,
+                    onClick = { activeSheet = LogSheet.Split },
+                    modifier = Modifier
+                        .align(Alignment.CenterHorizontally)
+                        .padding(horizontal = 16.dp, vertical = 4.dp)
+                ) {
+                    Text(
+                        text = "Split: ${formatRupeesExact(SplitMath.rupees(split.selfSharePaise))} yours · ${formatRupeesExact(SplitMath.rupees(split.pendingPaise))} owed",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSecondaryContainer,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             val isTransfer = vm.selectedType == TransactionType.TRANSFER
             val accountName = accounts.nameOf(vm.selectedAccountId)
             val fromName = accounts.nameOf(vm.selectedFromAccountId)
@@ -229,6 +252,11 @@ fun LogScreen(
                 RepeatEditMode.Occurrence -> false
                 RepeatEditMode.None -> !vm.isEditMode || activeRule != null
             }
+            val showSplitChip = vm.selectedType == TransactionType.EXPENSE && vm.repeatEditMode == RepeatEditMode.None
+            val splitChipLabel = vm.splitDraft?.let {
+                if (it.pendingPaise > 0L) "Split · ${formatRupeesExact(SplitMath.rupees(it.pendingPaise))} owed"
+                else "Split · Settled"
+            } ?: "Split"
 
             ChipRow(
                 primaryChips = if (isTransfer) {
@@ -258,6 +286,15 @@ fun LogScreen(
                 },
                 swapKey = isTransfer,
                 trailingChips = listOfNotNull(
+                    if (showSplitChip) {
+                        ChipSpec(splitChipLabel, vm.splitDraft != null) {
+                            if (vm.splitEditorTotalPaise() > 0L) {
+                                activeSheet = LogSheet.Split
+                            } else {
+                                vm.errorMessage = "Enter the total amount first to split"
+                            }
+                        }
+                    } else null,
                     if (showRepeatChip) {
                         ChipSpec(repeatLabel, activeRule != null || vm.repeatFrequency != null) {
                             if (activeRule != null) onOpenRepeatRule(activeRule.id) else activeSheet = LogSheet.Repeat
@@ -291,7 +328,7 @@ fun LogScreen(
 
             val hasExpression = isAmountExpression(vm.amount)
             NumericKeypad(
-                onAction = { action -> vm.amount = applyKeypadAction(vm.amount, action) },
+                onAction = vm::onAmountKeypadAction,
                 onCommit = {
                     // "=" works the sum out first; the next tap saves.
                     if (hasExpression) {
@@ -369,6 +406,31 @@ fun LogScreen(
             },
             onDismiss = { activeSheet = null }
         )
+
+        LogSheet.Split -> {
+            val totalPaise = vm.splitEditorTotalPaise()
+            if (totalPaise > 0L) {
+                SplitEditorSheet(
+                    totalPaidPaise = totalPaise,
+                    initialDraft = vm.splitDraft,
+                    recentPeople = recentSplitPeople,
+                    confirmLabel = if (vm.splitDraft != null) "Update split" else "Apply split",
+                    onConfirm = { draft ->
+                        vm.applySplit(draft)
+                        activeSheet = null
+                    },
+                    onRemove = vm.splitDraft?.let {
+                        {
+                            vm.clearSplit(restoreOriginalTotal = true)
+                            activeSheet = null
+                        }
+                    },
+                    onDismiss = { activeSheet = null }
+                )
+            } else {
+                activeSheet = null
+            }
+        }
 
         null -> Unit
     }

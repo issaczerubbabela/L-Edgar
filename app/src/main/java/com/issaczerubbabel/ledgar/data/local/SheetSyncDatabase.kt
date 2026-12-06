@@ -12,6 +12,7 @@ import com.issaczerubbabel.ledgar.data.local.dao.ExpenseDao
 import com.issaczerubbabel.ledgar.data.local.dao.FundDao
 import com.issaczerubbabel.ledgar.data.local.dao.MerchantRuleDao
 import com.issaczerubbabel.ledgar.data.local.dao.RecurringRuleDao
+import com.issaczerubbabel.ledgar.data.local.dao.TransactionSplitDao
 import com.issaczerubbabel.ledgar.data.local.dao.TripDao
 import com.issaczerubbabel.ledgar.data.local.dao.UnparsedAlertDao
 import com.issaczerubbabel.ledgar.data.local.entity.AccountAlias
@@ -29,6 +30,8 @@ import com.issaczerubbabel.ledgar.data.local.entity.FundHolding
 import com.issaczerubbabel.ledgar.data.local.entity.FundPlan
 import com.issaczerubbabel.ledgar.data.local.entity.MerchantRule
 import com.issaczerubbabel.ledgar.data.local.entity.RecurringRule
+import com.issaczerubbabel.ledgar.data.local.entity.TransactionSplitRecord
+import com.issaczerubbabel.ledgar.data.local.entity.TransactionSplitShareRecord
 import com.issaczerubbabel.ledgar.data.local.entity.TripExpenseRecord
 import com.issaczerubbabel.ledgar.data.local.entity.TripExpenseShareRecord
 import com.issaczerubbabel.ledgar.data.local.entity.TripMemberRecord
@@ -58,9 +61,11 @@ import com.issaczerubbabel.ledgar.data.local.entity.UnparsedAlert
         RecurringRule::class,
         Fund::class,
         FundHolding::class,
-        FundPlan::class
+        FundPlan::class,
+        TransactionSplitRecord::class,
+        TransactionSplitShareRecord::class
     ],
-    version = 29,
+    version = 30,
     exportSchema = false
 )
 abstract class SheetSyncDatabase : RoomDatabase() {
@@ -76,4 +81,5 @@ abstract class SheetSyncDatabase : RoomDatabase() {
     abstract fun tripDao(): TripDao
     abstract fun recurringRuleDao(): RecurringRuleDao
     abstract fun fundDao(): FundDao
+    abstract fun transactionSplitDao(): TransactionSplitDao
 }

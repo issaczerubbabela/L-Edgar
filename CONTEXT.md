@@ -314,6 +314,18 @@ _Avoid_: adjustment, exact amount, override
 Turning the user's Shares of a Trip into Transactions, after the user reviews and edits them. Posting archives the Trip.
 _Avoid_: push (that word means sending Transactions to the Sheet), export, sync
 
+## Transaction splits
+
+**Transaction split**:
+A split attached to one Expense Transaction paid by the user for a group (ADR-0013). While shares are unpaid, the Expense shows what is temporarily owed; marking a share paid immediately deducts the Transaction's logged amount until only the user's own share remains.
+_Avoid_: trip split (for a single Expense)
+
+**Split share**:
+The part of a Transaction split owed by one other person, tracked as unpaid, partially paid or paid.
+
+**Pending split**:
+The unpaid part of one or more Transaction splits still included in Ledger and Budget spending until repaid.
+
 ## Entry points
 
 **Quick log**:

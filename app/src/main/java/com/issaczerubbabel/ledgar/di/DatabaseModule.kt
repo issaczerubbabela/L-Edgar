@@ -17,6 +17,7 @@ import com.issaczerubbabel.ledgar.data.local.migration.AccountMigration
 import com.issaczerubbabel.ledgar.data.local.migration.BucketBudgetMigration
 import com.issaczerubbabel.ledgar.data.local.migration.CaptureMigration
 import com.issaczerubbabel.ledgar.data.local.migration.FundMigration
+import com.issaczerubbabel.ledgar.data.local.migration.SplitMigration
 import com.issaczerubbabel.ledgar.data.local.migration.TripMigration
 import com.issaczerubbabel.ledgar.data.local.dao.DropdownOptionDao
 import com.issaczerubbabel.ledgar.data.local.dao.ExpenseDao
@@ -24,6 +25,7 @@ import com.issaczerubbabel.ledgar.data.local.dao.FundDao
 import com.issaczerubbabel.ledgar.data.local.dao.MerchantRuleDao
 import com.issaczerubbabel.ledgar.data.local.dao.RecurringRuleDao
 import com.issaczerubbabel.ledgar.data.local.dao.UnparsedAlertDao
+import com.issaczerubbabel.ledgar.data.local.dao.TransactionSplitDao
 import com.issaczerubbabel.ledgar.data.local.dao.TripDao
 import dagger.Module
 import dagger.Provides
@@ -208,6 +210,13 @@ object DatabaseModule {
         }
     }
 
+    /** Adds local-only Transaction Split tables: `transaction_splits` and `transaction_split_shares` (ADR-0013). */
+    internal val MIGRATION_29_30 = object : Migration(29, 30) {
+        override fun migrate(db: SupportSQLiteDatabase) {
+            SplitMigration.createTables(db)
+        }
+    }
+
     private fun columnsOf(db: SupportSQLiteDatabase, table: String): Set<String> =
         db.query("PRAGMA table_info($table)").use { cursor ->
             val nameColumn = cursor.getColumnIndexOrThrow("name")
@@ -359,6 +368,7 @@ object DatabaseModule {
             .addMigrations(MIGRATION_26_27)
             .addMigrations(MIGRATION_27_28)
             .addMigrations(MIGRATION_28_29)
+            .addMigrations(MIGRATION_29_30)
             .fallbackToDestructiveMigration(dropAllTables = true)
             .addCallback(callback)
             .build()
@@ -399,4 +409,7 @@ object DatabaseModule {
 
     @Provides
     fun provideFundDao(db: SheetSyncDatabase): FundDao = db.fundDao()
+
+    @Provides
+    fun provideTransactionSplitDao(db: SheetSyncDatabase): TransactionSplitDao = db.transactionSplitDao()
 }

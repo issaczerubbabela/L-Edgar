@@ -2,6 +2,7 @@ package com.issaczerubbabel.ledgar.viewmodel
 
 import com.issaczerubbabel.ledgar.data.local.entity.CapturedTransaction
 import com.issaczerubbabel.ledgar.data.repository.CaptureEdits
+import com.issaczerubbabel.ledgar.split.SplitDraft
 import com.issaczerubbabel.ledgar.util.TransactionType
 import java.time.Instant
 import java.time.LocalDate
@@ -20,7 +21,8 @@ data class CaptureFormFill(
     val description: String,
     val amount: Double,
     val date: LocalDate,
-    val alwaysUse: Boolean
+    val alwaysUse: Boolean,
+    val splitDraft: SplitDraft? = null
 )
 
 /**
@@ -54,7 +56,8 @@ object CaptureForm {
             description = draft?.description ?: title,
             amount = draft?.amount ?: capture.amount,
             date = draft?.date ?: Instant.ofEpochMilli(capture.txnTime).atZone(zone).toLocalDate(),
-            alwaysUse = draft?.alwaysUse ?: false
+            alwaysUse = draft?.alwaysUse ?: false,
+            splitDraft = draft?.splitDraft
         )
     }
 
@@ -88,7 +91,8 @@ object CaptureForm {
         remarks: String,
         amount: Double,
         date: LocalDate,
-        alwaysUse: Boolean
+        alwaysUse: Boolean,
+        splitDraft: SplitDraft? = null
     ): CaptureEdits? {
         val isTransfer = type == TransactionType.TRANSFER
         val captureSide = captureSideAccountId(capture, type, accountId, fromAccountId, toAccountId) ?: return null
@@ -106,7 +110,8 @@ object CaptureForm {
             otherAccountId = other,
             amount = amount,
             date = date,
-            remarks = remarks
+            remarks = remarks,
+            splitDraft = splitDraft.takeIf { type == TransactionType.EXPENSE }
         )
     }
 }

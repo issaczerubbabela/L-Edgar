@@ -10,6 +10,7 @@ import com.issaczerubbabel.ledgar.data.repository.BucketBudgetRepository
 import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepository
 import com.issaczerubbabel.ledgar.data.repository.ExpenseRepository
 import com.issaczerubbabel.ledgar.data.repository.FundRepository
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -48,7 +49,8 @@ class BucketDetailViewModel @Inject constructor(
     private val budgets: BucketBudgetRepository,
     private val expenses: ExpenseRepository,
     dropdowns: DropdownOptionRepository,
-    funds: FundRepository
+    funds: FundRepository,
+    splits: TransactionSplitRepository
 ) : ViewModel() {
 
     private val bucketId: Long = checkNotNull(savedStateHandle["bucketId"])
@@ -62,13 +64,14 @@ class BucketDetailViewModel @Inject constructor(
                     budgets.observeCycle(bucket.cycleId),
                     budgets.observeBuckets(bucket.cycleId),
                     budgets.observeCategoryAssignments(bucket.cycleId),
-                    combine(expenses.getAllRecords(), funds.observeSnapshot(), ::Pair),
+                    combine(expenses.getAllRecords(), funds.observeSnapshot(), splits.observePendingByExpenseId(), ::Triple),
                     dropdowns.getOptionsByType(EXPENSE_CATEGORY_TYPE)
-                ) { cycle, buckets, assignments, (records, snapshot), options ->
+                ) { cycle, buckets, assignments, (records, snapshot, pendingByExpense), options ->
                     if (cycle == null) {
                         BucketDetailUiState(isLoading = false, notFound = true)
                     } else {
-                        val summary = CycleSummaryBuilder.build(cycle, buckets, assignments, records, LocalDate.now(), snapshot)
+                        val pendingRupees = pendingByExpense.mapValues { it.value.pendingRupees }
+                        val summary = CycleSummaryBuilder.build(cycle, buckets, assignments, records, LocalDate.now(), snapshot, pendingRupees)
                         val bucketNameById = buckets.associate { it.id to it.name }
                         val bucketIdByCategory = assignments.associate { it.category.trim().lowercase() to it.bucketId }
 

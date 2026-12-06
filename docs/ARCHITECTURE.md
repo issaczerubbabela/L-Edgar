@@ -454,6 +454,13 @@ erDiagram
 - Only Post writes to `expense_records` (the user's Share, `trip_expenses.postedExpenseId` links back); none of these tables is
   sent to the Sheet or covered by `BackupWorker`.
 
+### transaction_splits / transaction_split_shares
+
+- Purpose: splitting a single Expense Transaction paid by the user for a group (terms in `CONTEXT.md` under Transaction splits; ADR-0013). Added in database v30 (`SplitMigration`).
+- Local-only like Trips and Repeat rules. Linked 1-to-1 to `expense_records(id)` with `ON DELETE CASCADE`; active queries filter out `syncAction = 'DELETE'`.
+- All split maths (equal split with exact paisa distribution, locked custom splits, effective expense deduction) lives in the pure `split/SplitMath`. Marking a share paid atomically updates `expense_records.amount = totalPaidPaise − sum(paidPaise)` so Ledger, Budget Buckets, Stats, Account balances, Google Sheets (`_responses`), and `web/` stay in agreement automatically.
+- `capture/pair/SplitRepaymentMatcher` matches waiting `CREDIT` captures to unpaid shares in To review; marking paid resolves the capture as `SPLIT_REPAYMENT` without logging a duplicate Income row.
+
 ## 8. Dependency Injection Graph (Conceptual)
 
 ```mermaid

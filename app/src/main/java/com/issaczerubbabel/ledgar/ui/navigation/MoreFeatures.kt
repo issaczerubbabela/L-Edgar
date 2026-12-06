@@ -1,6 +1,7 @@
 package com.issaczerubbabel.ledgar.ui.navigation
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.Luggage
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Repeat
@@ -51,6 +52,13 @@ object MoreFeatures {
             subtitle = "Emergency, RDs, giving",
             icon = Icons.Filled.Savings,
             route = Screen.Funds.route
+        ),
+        MoreFeature(
+            id = "splits",
+            title = "Splits",
+            subtitle = "Track owed shares",
+            icon = Icons.AutoMirrored.Filled.CallSplit,
+            route = Screen.Splits.route
         )
     )
 

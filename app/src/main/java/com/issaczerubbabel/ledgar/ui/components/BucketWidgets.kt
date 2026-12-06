@@ -206,6 +206,9 @@ fun BucketRow(
         } else {
             append(", ").append(formatRupees(summary.remaining)).append(" left")
         }
+        if (summary.pendingSplit > 0.0) {
+            append(", includes ").append(formatRupees(summary.pendingSplit)).append(" pending from splits")
+        }
         if (bucket.note.isNotBlank()) append(". ").append(bucket.note)
     }
 
@@ -260,10 +263,18 @@ fun BucketRow(
         )
 
         Row(horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+            val spentText = if (summary.pendingSplit > 0.0) {
+                "${formatRupees(summary.spent)} of ${formatRupees(bucket.allocatedAmount)} · ${formatRupees(summary.pendingSplit)} pending"
+            } else {
+                "${formatRupees(summary.spent)} of ${formatRupees(bucket.allocatedAmount)}"
+            }
             Text(
-                text = "${formatRupees(summary.spent)} of ${formatRupees(bucket.allocatedAmount)}",
+                text = spentText,
                 style = tabularNumbers(MaterialTheme.typography.bodySmall),
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.weight(1f),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = percent?.let { "$it%" } ?: "—",

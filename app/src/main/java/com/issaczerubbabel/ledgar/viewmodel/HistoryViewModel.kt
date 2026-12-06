@@ -9,11 +9,15 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.issaczerubbabel.ledgar.data.local.entity.AccountRecord
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
+import com.issaczerubbabel.ledgar.data.local.entity.TransactionSplitWithShares
 import com.issaczerubbabel.ledgar.data.repository.AccountRepository
 import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepository
 import com.issaczerubbabel.ledgar.data.repository.ExpenseRepository
+import com.issaczerubbabel.ledgar.data.repository.PendingSplitInfo
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepository
 import com.issaczerubbabel.ledgar.data.repository.UndoableAction
 import com.issaczerubbabel.ledgar.data.repository.UndoableActions
+import com.issaczerubbabel.ledgar.split.SplitDraft
 import com.issaczerubbabel.ledgar.ledger.BatchAction
 import com.issaczerubbabel.ledgar.ledger.FilterChipUi
 import com.issaczerubbabel.ledgar.ledger.FilterOptions
@@ -45,6 +49,7 @@ class HistoryViewModel @Inject constructor(
     private val repository: ExpenseRepository,
     accountRepository: AccountRepository,
     dropdownOptionRepository: DropdownOptionRepository,
+    private val splitRepository: TransactionSplitRepository,
     private val undoableActions: UndoableActions
 ) : ViewModel() {
 
@@ -119,9 +124,43 @@ class HistoryViewModel @Inject constructor(
     private val _filter = MutableStateFlow(LedgerFilter())
     val filter: StateFlow<LedgerFilter> = _filter.asStateFlow()
 
+    val pendingSplits: StateFlow<Map<Long, PendingSplitInfo>> = combine(
+        splitRepository.observePendingByExpenseId(),
+        pendingDeleteIds
+    ) { splits, hidden -> splits.filterKeys { it !in hidden } }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
+
+    val recentSplitPeople: StateFlow<List<String>> = splitRepository.observeRecentPeople()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
+    fun observeSplit(expenseId: Long): Flow<TransactionSplitWithShares?> =
+        splitRepository.observeSplitForExpense(expenseId)
+
+    fun saveSplit(expenseId: Long, draft: SplitDraft) {
+        viewModelScope.launch { splitRepository.saveSplit(expenseId, draft) }
+    }
+
+    fun toggleSharePaid(shareId: Long, paid: Boolean) {
+        viewModelScope.launch { splitRepository.setSharePaid(shareId, paid) }
+    }
+
+    fun markAllSharesPaid(splitId: Long) {
+        viewModelScope.launch { splitRepository.markAllPaid(splitId) }
+    }
+
+    fun removeSplit(expenseId: Long, restoreOriginalAmount: Boolean = true) {
+        viewModelScope.launch { splitRepository.removeSplit(expenseId, restoreOriginalAmount) }
+    }
+
     val uiState: StateFlow<LedgerMonth> =
-        combine(repository.getAllRecords(), accounts, _month, pendingDeleteIds, _filter) { records, accounts, month, pending, filter ->
-            Ledger.build(records, accounts, month, LocalDate.now(), pending, filter)
+        combine(
+            repository.getAllRecords(),
+            accounts,
+            _month,
+            pendingDeleteIds,
+            combine(_filter, pendingSplits, ::Pair)
+        ) { records, accounts, month, pending, (filter, splits) ->
+            Ledger.build(records, accounts, month, LocalDate.now(), pending, filter, splits)
         }
             .flowOn(Dispatchers.Default)
             .stateIn(
