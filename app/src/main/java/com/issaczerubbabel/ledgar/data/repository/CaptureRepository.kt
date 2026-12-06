@@ -7,6 +7,7 @@ import com.issaczerubbabel.ledgar.data.local.entity.CapturedTransaction
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.data.local.entity.MerchantRuleKey
 import com.issaczerubbabel.ledgar.data.local.entity.UnparsedAlert
+import com.issaczerubbabel.ledgar.split.SplitDraft
 import kotlinx.coroutines.flow.Flow
 import java.time.LocalDate
 
@@ -33,7 +34,9 @@ data class CaptureEdits(
      * PAIRED half, whose digits become the other Account's alias. Without it, a Transfer pairs only
      * with a capture whose digits are already that Account's alias.
      */
-    val pairCaptureId: Long? = null
+    val pairCaptureId: Long? = null,
+    /** Optional Transaction split to attach on Confirm (Expense only, ADR-0013). */
+    val splitDraft: SplitDraft? = null
 )
 
 interface CaptureRepository {

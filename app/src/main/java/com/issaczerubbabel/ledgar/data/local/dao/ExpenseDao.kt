@@ -120,6 +120,17 @@ interface ExpenseDao {
     @Query(
         """
         UPDATE expense_records
+        SET amount = :amount,
+            isSynced = 0,
+            syncAction = CASE WHEN syncAction IN ('INSERT', 'DELETE') THEN syncAction ELSE 'UPDATE' END
+        WHERE id = :id AND syncAction != 'DELETE'
+        """
+    )
+    suspend fun updateAmountForSplit(id: Long, amount: Double)
+
+    @Query(
+        """
+        UPDATE expense_records
         SET isBookmarked = :isBookmarked,
             isSynced = 0,
             syncAction = CASE WHEN syncAction IN ('INSERT', 'DELETE') THEN syncAction ELSE 'UPDATE' END

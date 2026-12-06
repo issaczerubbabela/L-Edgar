@@ -77,6 +77,14 @@ interface CaptureDao {
     @Query("UPDATE captured_transactions SET status = 'TRIP' WHERE id = :id")
     suspend fun markAddedToTrip(id: Long)
 
+    /** A waiting CREDIT capture resolved by marking a Transaction split share paid (ADR-0013). */
+    @Query("UPDATE captured_transactions SET status = 'SPLIT_REPAYMENT', confirmedExpenseId = :expenseId WHERE id = :id")
+    suspend fun markSplitRepayment(id: Long, expenseId: Long)
+
+    /** Restores a credit capture resolved as a split repayment if the user unmarks that share paid. */
+    @Query("UPDATE captured_transactions SET status = 'PENDING', confirmedExpenseId = NULL WHERE id = :id AND status = 'SPLIT_REPAYMENT'")
+    suspend fun restoreSplitRepayment(id: Long)
+
     @Query("UPDATE captured_transactions SET status = 'DISMISSED' WHERE id = :id")
     suspend fun markDismissed(id: Long)
 

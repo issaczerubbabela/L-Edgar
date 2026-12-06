@@ -134,6 +134,15 @@ fun TransactionRow(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+            row.pendingSplitLabel?.let { label ->
+                Text(
+                    label,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.primary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(Modifier.width(8.dp))
         Column(horizontalAlignment = Alignment.End, modifier = Modifier.widthIn(min = 72.dp).clearAndSetSemantics {}) {

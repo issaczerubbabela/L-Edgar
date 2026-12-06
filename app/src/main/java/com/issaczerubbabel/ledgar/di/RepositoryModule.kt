@@ -16,6 +16,8 @@ import com.issaczerubbabel.ledgar.data.repository.FundRepository
 import com.issaczerubbabel.ledgar.data.repository.FundRepositoryImpl
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepository
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepositoryImpl
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepository
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepositoryImpl
 import com.issaczerubbabel.ledgar.data.repository.TripRepository
 import com.issaczerubbabel.ledgar.data.repository.TripRepositoryImpl
 import dagger.Binds
@@ -63,4 +65,8 @@ abstract class RepositoryModule {
     @Binds
     @Singleton
     abstract fun bindFundRepository(impl: FundRepositoryImpl): FundRepository
+
+    @Binds
+    @Singleton
+    abstract fun bindTransactionSplitRepository(impl: TransactionSplitRepositoryImpl): TransactionSplitRepository
 }

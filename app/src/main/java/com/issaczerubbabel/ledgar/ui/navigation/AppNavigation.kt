@@ -64,6 +64,7 @@ import com.issaczerubbabel.ledgar.ui.screens.DropdownManagementScreen
 import com.issaczerubbabel.ledgar.ui.screens.NetWorthScreen
 import com.issaczerubbabel.ledgar.ui.screens.SearchScreen
 import com.issaczerubbabel.ledgar.ui.screens.RepeatingScreen
+import com.issaczerubbabel.ledgar.ui.screens.SplitsScreen
 import com.issaczerubbabel.ledgar.ui.screens.MoreScreen
 import com.issaczerubbabel.ledgar.ui.screens.SettingsScreen
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -113,6 +114,7 @@ sealed class Screen(val route: String, val label: String, val icon: ImageVector)
     object TripReview : Screen("trip_review/{tripId}", "TripReview", Icons.Filled.Settings)
     object Funds : Screen("funds", "Funds", Icons.Filled.Settings)
     object FundDetail : Screen("fund/{fundId}", "FundDetail", Icons.Filled.Settings)
+    object Splits : Screen("splits", "Splits", Icons.Filled.Settings)
 }
 
 private fun tripExpenseRoute(tripId: Long, expenseId: Long = 0L, captureId: Long = 0L) =
@@ -127,7 +129,8 @@ private val MORE_SUB_ROUTES = setOf(
     Screen.TripExpense.route,
     Screen.TripReview.route,
     Screen.Funds.route,
-    Screen.FundDetail.route
+    Screen.FundDetail.route,
+    Screen.Splits.route
 )
 
 private const val LOG_BASE_ROUTE = "log"
@@ -704,6 +707,9 @@ fun AppNavigation(
                     onNavigateToRepeating = {
                         navController.navigate(MoreFeatures.REPEATING_ROUTE) { launchSingleTop = true }
                     },
+                    onNavigateToSplits = {
+                        navController.navigate(Screen.Splits.route) { launchSingleTop = true }
+                    },
                     onOpenTrip = { tripId -> navController.navigate("trip/$tripId") { launchSingleTop = true } },
                     onAddTripExpense = { tripId -> navController.navigate(tripExpenseRoute(tripId)) { launchSingleTop = true } }
                 )
@@ -728,7 +734,8 @@ fun AppNavigation(
                         navController.navigate(Screen.StartCycle.route) { launchSingleTop = true }
                     },
                     onOpenFund = { fundId -> navController.navigate("fund/$fundId") { launchSingleTop = true } },
-                    onManageRepeats = { navController.navigate(MoreFeatures.REPEATING_ROUTE) { launchSingleTop = true } }
+                    onManageRepeats = { navController.navigate(MoreFeatures.REPEATING_ROUTE) { launchSingleTop = true } },
+                    onOpenSplits = { navController.navigate(Screen.Splits.route) { launchSingleTop = true } }
                 )
             }
             composable(Screen.StartCycle.route) {
@@ -899,6 +906,12 @@ fun AppNavigation(
                     innerPadding = innerPadding,
                     onBack = { navController.popBackStack() },
                     onOpenFund = { fundId -> navController.navigate("fund/$fundId") { launchSingleTop = true } }
+                )
+            }
+            composable(Screen.Splits.route) {
+                SplitsScreen(
+                    innerPadding = innerPadding,
+                    onBack = { navController.popBackStack() }
                 )
             }
             composable(

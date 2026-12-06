@@ -170,6 +170,13 @@ private fun DetailContent(bucket: BucketSummary, cycle: CycleSummary) {
                     )
                 }
             }
+            if (bucket.pendingSplit > 0.0) {
+                Text(
+                    text = "Includes ${formatRupees(bucket.pendingSplit)} pending from splits (${formatRupees((bucket.spent - bucket.pendingSplit).coerceAtLeast(0.0))} yours)",
+                    style = tabularNumbers(MaterialTheme.typography.bodySmall),
+                    color = MaterialTheme.colorScheme.primary
+                )
+            }
         }
 
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -246,13 +253,21 @@ private fun DetailContent(bucket: BucketSummary, cycle: CycleSummary) {
                                 .size(10.dp)
                                 .background(categoryDotColor(category.category), CircleShape)
                         )
-                        Text(
-                            text = category.category,
-                            style = MaterialTheme.typography.bodyLarge,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.weight(1f)
-                        )
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = category.category,
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (category.pendingSplit > 0.0) {
+                                Text(
+                                    text = "${formatRupees(category.pendingSplit)} pending from splits",
+                                    style = tabularNumbers(MaterialTheme.typography.labelSmall),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                         Text(
                             text = formatRupees(category.amount),
                             style = tabularNumbers(MaterialTheme.typography.bodyLarge)

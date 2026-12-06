@@ -4,12 +4,14 @@ import com.issaczerubbabel.ledgar.capture.CaptureTrace
 import com.issaczerubbabel.ledgar.capture.categorize.ConfidenceBand
 import com.issaczerubbabel.ledgar.capture.categorize.DescriptionGuesser
 import com.issaczerubbabel.ledgar.capture.notify.displayTitle
+import com.issaczerubbabel.ledgar.capture.pair.SplitRepaymentMatch
 import com.issaczerubbabel.ledgar.capture.source.AlertSource
 import com.issaczerubbabel.ledgar.data.local.entity.CaptureAlert
 import com.issaczerubbabel.ledgar.data.local.entity.CapturedTransaction
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.data.local.entity.MerchantRuleKey
 import com.issaczerubbabel.ledgar.data.repository.CaptureEdits
+import com.issaczerubbabel.ledgar.split.SplitDraft
 import com.issaczerubbabel.ledgar.util.TransactionType
 
 /** One Alert as the card's Original text shows it: where it came from ("SMS from CUB", "Google Pay") and what it said. */
@@ -56,7 +58,14 @@ data class CaptureRowUi(
      */
     val transferPartner: CaptureRowUi? = null,
     /** Every Alert the capture was read from, in the order they arrived (ADR-0012). */
-    val originals: List<OriginalText> = emptyList()
+    val originals: List<OriginalText> = emptyList(),
+    /** Optional Transaction split configured by the user on this Expense card before Confirm. */
+    val splitDraft: SplitDraft? = null,
+    /**
+     * An unsettled split share that this waiting CREDIT capture likely repays (ADR-0013): the card
+     * offers a one-tap "Mark paid" action that deducts the split Expense without adding Income.
+     */
+    val splitRepayment: SplitRepaymentMatch? = null
 ) {
     val isTransferSuggestion: Boolean get() = transferPartner != null
 
@@ -94,7 +103,7 @@ data class CaptureRowUi(
      * To review's Ready filter: a Category (or a Transfer's other Account) and a real Account, not a
      * guessed one, and no Transaction in the Ledger it may repeat. Everything else Needs a pick.
      */
-    val isReady: Boolean get() = canConfirm && !accountIsGuess && match == null && transferPartner?.accountIsGuess != true
+    val isReady: Boolean get() = canConfirm && !accountIsGuess && match == null && splitRepayment == null && transferPartner?.accountIsGuess != true
 
     /** What Confirm saves; null while something is still missing. */
     fun toEdits(): CaptureEdits? {
@@ -115,7 +124,8 @@ data class CaptureRowUi(
             accountId = accountId ?: return null,
             description = title,
             alwaysUse = alwaysUse,
-            otherAccountId = otherAccountId.takeIf { isTransfer }
+            otherAccountId = otherAccountId.takeIf { isTransfer },
+            splitDraft = splitDraft.takeIf { type == TransactionType.EXPENSE }
         )
     }
 }
@@ -127,7 +137,8 @@ data class CaptureRowEdit(
     val accountId: Long? = null,
     val otherAccountId: Long? = null,
     val alwaysUse: Boolean = false,
-    val description: String? = null
+    val description: String? = null,
+    val splitDraft: SplitDraft? = null
 )
 
 object CaptureRows {
@@ -154,7 +165,9 @@ object CaptureRows {
         why: String? = CaptureTrace.parse(capture.traceJson).whyText,
         match: ExpenseRecord? = null,
         /** The capture's Alerts; none known means the one its own columns describe. */
-        alerts: List<CaptureAlert> = emptyList()
+        alerts: List<CaptureAlert> = emptyList(),
+        /** Unsettled split share this waiting CREDIT capture likely repays. */
+        splitRepayment: SplitRepaymentMatch? = null
     ): CaptureRowUi {
         val trace = CaptureTrace.parse(capture.traceJson)
         val suggested = suggestedType(capture)
@@ -197,7 +210,9 @@ object CaptureRows {
             accountIsGuess = guessedAccount != null,
             match = match,
             originals = alerts.map { OriginalText(AlertSource.of(it.source, it.sender).label, it.rawText) }
-                .ifEmpty { listOf(OriginalText(AlertSource.of(capture.sources.substringBefore(','), capture.sender).label, capture.rawText)) }
+                .ifEmpty { listOf(OriginalText(AlertSource.of(capture.sources.substringBefore(','), capture.sender).label, capture.rawText)) },
+            splitDraft = edit?.splitDraft.takeIf { type == TransactionType.EXPENSE },
+            splitRepayment = splitRepayment
         )
     }
 
@@ -214,5 +229,5 @@ object CaptureRows {
 
     /** Switching the type forgets the Category and other Account picked for the old one. */
     fun switchType(edit: CaptureRowEdit, type: String): CaptureRowEdit =
-        edit.copy(type = type, category = null, otherAccountId = null)
+        edit.copy(type = type, category = null, otherAccountId = null, splitDraft = edit.splitDraft.takeIf { type == TransactionType.EXPENSE })
 }

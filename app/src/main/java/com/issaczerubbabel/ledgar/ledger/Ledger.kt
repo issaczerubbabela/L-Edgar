@@ -2,6 +2,7 @@ package com.issaczerubbabel.ledgar.ledger
 
 import com.issaczerubbabel.ledgar.data.local.entity.AccountRecord
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
+import com.issaczerubbabel.ledgar.data.repository.PendingSplitInfo
 import com.issaczerubbabel.ledgar.util.TransactionType
 import com.issaczerubbabel.ledgar.util.formatCalendarMoney
 import com.issaczerubbabel.ledgar.util.formatListMoney
@@ -31,7 +32,9 @@ data class LedgerRow(
     /** In full: "₹1,25,000", or "−₹340" for a Balance adjustment, which carries its sign. */
     val amount: String,
     /** What TalkBack reads for the row: "Expense, ₹212, Transport, Uber to office, from HDFC Credit card". */
-    val spokenLabel: String
+    val spokenLabel: String,
+    /** Shown on rows with an unsettled Transaction split, e.g. "₹600 owed · ₹300 yours". */
+    val pendingSplitLabel: String? = null
 ) {
     val id: Long get() = record.id
     val isAdjustment: Boolean get() = type == TransactionType.ADJUSTMENT
@@ -150,7 +153,8 @@ object Ledger {
         month: YearMonth,
         today: LocalDate,
         pendingDeleteIds: Set<Long> = emptySet(),
-        filter: LedgerFilter = LedgerFilter()
+        filter: LedgerFilter = LedgerFilter(),
+        pendingSplits: Map<Long, PendingSplitInfo> = emptyMap()
     ): LedgerMonth {
         val inMonth = datedInMonth(transactions, month, pendingDeleteIds).filter { filter.matches(it.transaction) }
         val totals = Totals.of(inMonth.map { it.transaction })
@@ -162,7 +166,7 @@ object Ledger {
                 date,
                 income = dayTotals.income.takeIf { dayTotals.hasIncome }?.let(::formatListMoney),
                 expense = dayTotals.expense.takeIf { dayTotals.hasExpense }?.let(::formatListMoney),
-                rows = rowsNewestFirst(onDay, accountNames)
+                rows = rowsNewestFirst(onDay, accountNames, pendingSplits)
             )
         }
         return LedgerMonth(
@@ -289,7 +293,11 @@ object Ledger {
         )
     }
 
-    private fun row(record: ExpenseRecord, accountNames: Map<Long, String>): LedgerRow {
+    private fun row(
+        record: ExpenseRecord,
+        accountNames: Map<Long, String>,
+        pendingSplit: PendingSplitInfo? = null
+    ): LedgerRow {
         val isAdjustment = record.type == TransactionType.ADJUSTMENT
         val category = when (record.type) {
             TransactionType.ADJUSTMENT -> TransactionType.label(record.type)
@@ -298,6 +306,11 @@ object Ledger {
         }
         val description = record.description.ifBlank { category.ifBlank { TransactionType.label(record.type) } }
         val amount = formatListMoney(record.amount, signed = isAdjustment)
+        val splitLabel = pendingSplit?.badgeText
+        val spoken = listOfNotNull(
+            spokenRow(record, category, description, amount, accountNames),
+            splitLabel
+        ).joinToString(", ")
         return LedgerRow(
             record = record,
             type = record.type,
@@ -305,7 +318,8 @@ object Ledger {
             description = description,
             accountLabel = accountLabel(record, accountNames),
             amount = amount,
-            spokenLabel = spokenRow(record, category, description, amount, accountNames)
+            spokenLabel = spoken,
+            pendingSplitLabel = splitLabel
         )
     }
 
@@ -352,8 +366,12 @@ object Ledger {
     }
 
     /** Newest logged first; ids only grow, so the order never reshuffles on a Sync. */
-    internal fun rowsNewestFirst(transactions: List<ExpenseRecord>, accountNames: Map<Long, String>): List<LedgerRow> =
-        transactions.sortedByDescending { it.id }.map { row(it, accountNames) }
+    internal fun rowsNewestFirst(
+        transactions: List<ExpenseRecord>,
+        accountNames: Map<Long, String>,
+        pendingSplits: Map<Long, PendingSplitInfo> = emptyMap()
+    ): List<LedgerRow> =
+        transactions.sortedByDescending { it.id }.map { row(it, accountNames, pendingSplits[it.id]) }
 
     /** [month]'s Transactions, less those waiting on Undo. */
     internal fun monthTransactions(transactions: List<ExpenseRecord>, month: YearMonth, pendingDeleteIds: Set<Long>) =
