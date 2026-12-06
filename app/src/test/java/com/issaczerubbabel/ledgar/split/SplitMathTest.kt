@@ -117,4 +117,40 @@ class SplitMathTest {
         assertEquals("₹600 owed · ₹300 yours", SplitMath.pendingBadgeText(60000L, 30000L))
         assertEquals("₹600 owed", SplitMath.pendingBadgeText(60000L, 0L))
     }
+
+    @Test
+    fun changedAmountOnASplitExpenseNeedsTheSplitUpdated() {
+        val draft = SplitMath.equalDraft(
+            totalPaidPaise = 90000L,
+            otherNames = listOf("Alice", "Bob"),
+            includeSelf = true,
+            existingPaidByIndex = mapOf(0 to (30000L to 1L))
+        )
+        // Alice paid back ₹300, so ₹600 of the ₹900 is still logged.
+        assertEquals(60000L, draft.effectiveExpensePaise)
+        assertEquals(false, SplitMath.needsRebalance(draft, 60000L))
+        assertTrue(SplitMath.needsRebalance(draft, 70000L))
+    }
+
+    @Test
+    fun aChangedAmountIsWhatStaysLoggedOnceTheSplitIsRebalanced() {
+        val draft = SplitMath.equalDraft(
+            totalPaidPaise = 90000L,
+            otherNames = listOf("Alice", "Bob"),
+            includeSelf = true,
+            existingPaidByIndex = mapOf(0 to (30000L to 1L))
+        )
+        val newTotal = SplitMath.totalForLoggedAmount(draft, 70000L)
+        assertEquals(100000L, newTotal)
+
+        val rebalanced = SplitMath.equalDraft(
+            totalPaidPaise = newTotal,
+            otherNames = listOf("Alice", "Bob"),
+            includeSelf = true,
+            existingPaidByIndex = mapOf(0 to (30000L to 1L))
+        )
+        assertNull(SplitMath.validate(rebalanced))
+        assertEquals(70000L, rebalanced.effectiveExpensePaise)
+        assertEquals(false, SplitMath.needsRebalance(rebalanced, 70000L))
+    }
 }

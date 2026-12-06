@@ -172,6 +172,27 @@ class LogViewModel @Inject constructor(
     private var splitEdited = false
     private var removeSplitOnSave = false
 
+    /** Set by Save when the amount no longer matches the split; LogScreen opens the split editor. */
+    var openSplitEditor by mutableStateOf(false)
+        private set
+
+    fun onSplitEditorOpened() {
+        openSplitEditor = false
+    }
+
+    /** The amount was changed on an Expense that is already split, and the split hasn't been updated. */
+    val splitNeedsRebalance: Boolean
+        get() {
+            val draft = splitDraft?.takeIf { selectedType == TransactionType.EXPENSE } ?: return false
+            val typed = typedAmountPaise() ?: return false
+            return SplitMath.needsRebalance(draft, typed)
+        }
+
+    private fun typedAmountPaise(): Long? {
+        val evaluated = if (isAmountExpression(amount)) applyKeypadAction(amount, KeypadAction.Evaluate) else amount
+        return evaluated.toDoubleOrNull()?.let(SplitMath::paise)
+    }
+
     /** The rule behind the Transaction being edited, if any, so its cadence can be shown. */
     var editingRule by mutableStateOf<RecurringRule?>(null)
         private set
@@ -361,6 +382,11 @@ class LogViewModel @Inject constructor(
         if (parsedAmount == null || (if (isAdjustment) parsedAmount == 0.0 else if (allowZeroForSettledSplit) parsedAmount < 0.0 else parsedAmount <= 0.0)) {
             errorMessage = "Enter a valid amount"; return
         }
+        if (splitNeedsRebalance) {
+            errorMessage = "The amount changed: update the split to match"
+            openSplitEditor = true
+            return
+        }
         if (isAdjustment) {
             if (selectedAccountId == null) { errorMessage = "Select an account"; return }
         } else if (selectedType == TransactionType.TRANSFER) {
@@ -533,11 +559,16 @@ class LogViewModel @Inject constructor(
         repeatInterval = interval
     }
 
-    /** Total paid in paise to pass into SplitEditorSheet: the split's original total, else the keypad amount. */
+    /**
+     * Total paid in paise to pass into SplitEditorSheet: the split's total, or the total the typed
+     * amount implies when it was changed on an Expense already split, else the keypad amount.
+     */
     fun splitEditorTotalPaise(): Long {
-        splitDraft?.let { return it.totalPaidPaise }
-        val evaluated = if (isAmountExpression(amount)) applyKeypadAction(amount, KeypadAction.Evaluate) else amount
-        return evaluated.toDoubleOrNull()?.takeIf { it > 0.0 }?.let(SplitMath::paise) ?: 0L
+        splitDraft?.let { draft ->
+            val typed = typedAmountPaise()
+            return if (typed != null && splitNeedsRebalance) SplitMath.totalForLoggedAmount(draft, typed) else draft.totalPaidPaise
+        }
+        return typedAmountPaise()?.takeIf { it > 0L } ?: 0L
     }
 
     fun applySplit(draft: SplitDraft) {
@@ -559,7 +590,8 @@ class LogViewModel @Inject constructor(
     }
 
     fun clearSplit(restoreOriginalTotal: Boolean = true) {
-        val original = splitDraft?.totalPaidPaise
+        // A changed amount is what the user wants logged once the split is gone, so it stays.
+        val original = splitDraft?.totalPaidPaise?.takeUnless { splitNeedsRebalance }
         splitDraft = null
         splitEdited = true
         removeSplitOnSave = hadExistingSplit

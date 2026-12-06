@@ -105,6 +105,14 @@ fun LogScreen(
     val bucketContext by vm.bucketContext.collectAsStateWithLifecycle()
     val recentSplitPeople by vm.recentSplitPeople.collectAsStateWithLifecycle()
 
+    // Save on a split Expense whose amount changed: re-balance the split before it saves.
+    LaunchedEffect(vm.openSplitEditor) {
+        if (vm.openSplitEditor) {
+            activeSheet = LogSheet.Split
+            vm.onSplitEditorOpened()
+        }
+    }
+
     BackHandler(
         enabled = !showDatePicker && activeSheet == null,
         onBack = onBack
@@ -225,7 +233,11 @@ fun LogScreen(
                         .padding(horizontal = 16.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Split: ${formatRupeesExact(SplitMath.rupees(split.selfSharePaise))} yours · ${formatRupeesExact(SplitMath.rupees(split.pendingPaise))} owed",
+                        text = if (vm.splitNeedsRebalance) {
+                            "Split: amount changed · tap to update"
+                        } else {
+                            "Split: ${formatRupeesExact(SplitMath.rupees(split.selfSharePaise))} yours · ${formatRupeesExact(SplitMath.rupees(split.pendingPaise))} owed"
+                        },
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSecondaryContainer,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)

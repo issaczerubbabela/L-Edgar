@@ -6,15 +6,15 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 This file is generated from `app/src/main/java/com/issaczerubbabel/ledgar/ui/screens/ChangelogData.kt`,
 which is also what the app shows under More > Changelog. Developer notes appear here only.
 
-## [1.9.0] - 2026-11-28
+## [1.9.0] - 2026-12-07
 
 ### Added
 
 - Auto-capture: a payment's bank SMS and Google Pay alert become one capture, with who you paid
 - Auto-capture: reads HDFC NEFT, NetBanking and RD debits, which landed under Alerts we couldn't read
 - Auto-capture: reads HDFC's alert emails through Gmail, when you turn on Read bank emails
-- Splits: split an Expense on confirm, log or details and deduct spend as each person pays
-- Auto-capture: match incoming repayment alerts to open splits and mark shares paid in one tap
+- Splits: split an Expense when you confirm, log or edit it, and its spend drops as each person pays you back
+- Auto-capture: a repayment from someone in a Split offers Mark paid, without logging it as Income
 
 ### Fixed
 
@@ -27,6 +27,7 @@ which is also what the app shows under More > Changelog. Developer notes appear 
 - Auto-capture: NotAPayment phrase list checked by ParserRegistry.read before any parser (#177)
 - Auto-capture: GmailNotification, BankEmails and HdfcEmailParser, tested on real HDFC emails with digits blanked (#180)
 - Transaction splits: Room v30 split tables, SplitMath, SplitRepaymentMatcher, Splits hub, Budget/Ledger badges, ADR-0013
+- Splits: Save asks to re-balance a split Expense whose amount changed, so a repayment can't overwrite it (SplitMath.needsRebalance)
 
 ## [1.8.1] - 2026-11-28
 
