@@ -6,6 +6,16 @@ and versions follow [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 This file is generated from `app/src/main/java/com/issaczerubbabel/ledgar/ui/screens/ChangelogData.kt`,
 which is also what the app shows under More > Changelog. Developer notes appear here only.
 
+## [1.10.0] - 2026-12-07
+
+### Added
+
+- Auto-capture: reads Amazon Pay Balance payments, gift cards and cashback from Amazon Pay's emails
+
+### Developer
+
+- Auto-capture: AmazonPayEmailParser on real emails, AccountHint for aliases by source, CaptureKinds for cashback (#181)
+
 ## [1.9.0] - 2026-12-07
 
 ### Added
@@ -417,6 +427,7 @@ which is also what the app shows under More > Changelog. Developer notes appear 
 
 - Room database, Vico charts and date-parsing tests
 
+[1.10.0]: https://github.com/issaczerubbabela/L-Edgar/releases/tag/v1.10.0
 [1.9.0]: https://github.com/issaczerubbabela/L-Edgar/releases/tag/v1.9.0
 [1.8.1]: https://github.com/issaczerubbabela/L-Edgar/releases/tag/v1.8.1
 [1.8.0]: https://github.com/issaczerubbabela/L-Edgar/releases/tag/v1.8.0

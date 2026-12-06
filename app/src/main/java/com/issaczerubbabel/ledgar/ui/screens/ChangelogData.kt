@@ -16,6 +16,16 @@ data class ChangelogRelease(
 
 val changelogReleases: List<ChangelogRelease> = listOf(
     ChangelogRelease(
+        version = "v1.10.0",
+        date = "2026-12-07",
+        added = listOf(
+            "Auto-capture: reads Amazon Pay Balance payments, gift cards and cashback from Amazon Pay's emails"
+        ),
+        developer = listOf(
+            "Auto-capture: AmazonPayEmailParser on real emails, AccountHint for aliases by source, CaptureKinds for cashback (#181)"
+        )
+    ),
+    ChangelogRelease(
         version = "v1.9.0",
         date = "2026-12-07",
         added = listOf(
