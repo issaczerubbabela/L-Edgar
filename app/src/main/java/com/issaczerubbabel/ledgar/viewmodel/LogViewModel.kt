@@ -30,8 +30,11 @@ import com.issaczerubbabel.ledgar.fund.EarmarkOffer
 import com.issaczerubbabel.ledgar.fund.KeepEarmarked
 import com.issaczerubbabel.ledgar.util.formatRupees
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepository
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepository
 import com.issaczerubbabel.ledgar.data.repository.UndoableActions
 import com.issaczerubbabel.ledgar.ledger.Ledger
+import com.issaczerubbabel.ledgar.split.SplitDraft
+import com.issaczerubbabel.ledgar.split.SplitMath
 import com.issaczerubbabel.ledgar.sync.SyncScheduler
 import com.issaczerubbabel.ledgar.sync.SyncStatus
 import com.issaczerubbabel.ledgar.util.CurrentDate
@@ -80,6 +83,7 @@ class LogViewModel @Inject constructor(
     private val captureConfirmer: CaptureConfirmer,
     private val captureDraftHandoff: CaptureDraftHandoff,
     private val fundRepository: FundRepository,
+    private val splitRepository: TransactionSplitRepository,
     private val currentDate: CurrentDate
 ) : ViewModel() {
 
@@ -99,6 +103,9 @@ class LogViewModel @Inject constructor(
 
     val bucketContext: StateFlow<BucketPreviewContext?> = bucketPreviewSource.context
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), null)
+
+    val recentSplitPeople: StateFlow<List<String>> = splitRepository.observeRecentPeople()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     /** Today's date, moving on at midnight while the screen is open. */
     var today by mutableStateOf(currentDate.now())
@@ -157,6 +164,13 @@ class LogViewModel @Inject constructor(
     /** Null means Never. Only meaningful for a brand-new Transaction: repeat can't be added while editing. */
     var repeatFrequency by mutableStateOf<String?>(null)
     var repeatInterval by mutableStateOf(1)
+
+    /** Optional split configured for this Expense (new, edit, or capture review). */
+    var splitDraft by mutableStateOf<SplitDraft?>(null)
+        private set
+    private var hadExistingSplit = false
+    private var splitEdited = false
+    private var removeSplitOnSave = false
 
     /** The rule behind the Transaction being edited, if any, so its cadence can be shown. */
     var editingRule by mutableStateOf<RecurringRule?>(null)
@@ -229,6 +243,11 @@ class LogViewModel @Inject constructor(
                 amount = if (record.amount % 1.0 == 0.0) record.amount.toInt().toString() else record.amount.toString()
                 remarks = record.remarks
                 editingRule = record.recurringRuleId?.let { recurringRepository.getById(it) }
+                val existingSplit = splitRepository.getSplitForExpense(record.id)
+                if (existingSplit != null) {
+                    splitDraft = existingSplit.toDraft()
+                    hadExistingSplit = true
+                }
             }
         } else if (copyTransactionId == null) {
             // Opened from an Account's page: start an Expense, Income or Transfer from that Account.
@@ -304,6 +323,8 @@ class LogViewModel @Inject constructor(
         amount = if (form.amount % 1.0 == 0.0) form.amount.toLong().toString() else form.amount.toString()
         remarks = ""
         alwaysUse = form.alwaysUse
+        splitDraft = form.splitDraft
+        splitEdited = form.splitDraft != null
     }
 
     /** Fills the form from the rule's template, dated on its due occurrence (or its next date, for the rule). */
@@ -335,7 +356,9 @@ class LogViewModel @Inject constructor(
         val parsedAmount = amount.toDoubleOrNull()
         // A Balance adjustment is signed: negative lowers the balance.
         val isAdjustment = selectedType == TransactionType.ADJUSTMENT
-        if (parsedAmount == null || (if (isAdjustment) parsedAmount == 0.0 else parsedAmount <= 0.0)) {
+        val allowZeroForSettledSplit = selectedType == TransactionType.EXPENSE &&
+            splitDraft != null && splitDraft!!.effectiveExpensePaise == 0L
+        if (parsedAmount == null || (if (isAdjustment) parsedAmount == 0.0 else if (allowZeroForSettledSplit) parsedAmount < 0.0 else parsedAmount <= 0.0)) {
             errorMessage = "Enter a valid amount"; return
         }
         if (isAdjustment) {
@@ -444,10 +467,26 @@ class LogViewModel @Inject constructor(
                 record = record.copy(recurringRuleId = ruleId)
             }
 
+            val activeSplit = splitDraft.takeIf { selectedType == TransactionType.EXPENSE }
+            val effectiveAmount = if (activeSplit != null && splitEdited) {
+                SplitMath.rupees(activeSplit.effectiveExpensePaise)
+            } else {
+                parsedAmount
+            }
+            record = record.copy(amount = effectiveAmount)
+
             if (isEditMode) {
                 repository.update(record)
+                if (activeSplit != null && splitEdited) {
+                    splitRepository.saveSplit(record.id, activeSplit)
+                } else if (removeSplitOnSave || (hadExistingSplit && selectedType != TransactionType.EXPENSE)) {
+                    splitRepository.removeSplit(record.id, restoreOriginalAmount = false)
+                }
             } else {
-                repository.save(record)
+                val savedId = repository.save(record)
+                if (activeSplit != null) {
+                    splitRepository.saveSplit(savedId, activeSplit)
+                }
                 // A backdated entry logged tonight still counts as logged today.
                 reminderPreferences.markLoggedToday(currentDate.now().toEpochDay())
             }
@@ -479,7 +518,8 @@ class LogViewModel @Inject constructor(
             remarks = remarks,
             amount = parsedAmount,
             date = date,
-            alwaysUse = alwaysUse && alwaysUseMerchant != null
+            alwaysUse = alwaysUse && alwaysUseMerchant != null,
+            splitDraft = splitDraft.takeIf { selectedType == TransactionType.EXPENSE }
         ) ?: run { errorMessage = "Select an account"; return }
         val accountNames = accounts.value.associate { it.id to it.accountName }
         viewModelScope.launch {
@@ -491,6 +531,42 @@ class LogViewModel @Inject constructor(
     fun setRepeat(frequency: String?, interval: Int) {
         repeatFrequency = frequency
         repeatInterval = interval
+    }
+
+    /** Total paid in paise to pass into SplitEditorSheet: the split's original total, else the keypad amount. */
+    fun splitEditorTotalPaise(): Long {
+        splitDraft?.let { return it.totalPaidPaise }
+        val evaluated = if (isAmountExpression(amount)) applyKeypadAction(amount, KeypadAction.Evaluate) else amount
+        return evaluated.toDoubleOrNull()?.takeIf { it > 0.0 }?.let(SplitMath::paise) ?: 0L
+    }
+
+    fun applySplit(draft: SplitDraft) {
+        splitDraft = draft
+        splitEdited = true
+        removeSplitOnSave = false
+        val logged = SplitMath.rupees(draft.effectiveExpensePaise)
+        amount = if (logged % 1.0 == 0.0) logged.toLong().toString() else logged.toString()
+    }
+
+    /** Editing the keypad amount on a brand-new Expense invalidates a previously configured split draft. */
+    fun onAmountKeypadAction(action: KeypadAction) {
+        val next = applyKeypadAction(amount, action)
+        if (next != amount && splitDraft != null && !isEditMode) {
+            splitDraft = null
+            splitEdited = false
+        }
+        amount = next
+    }
+
+    fun clearSplit(restoreOriginalTotal: Boolean = true) {
+        val original = splitDraft?.totalPaidPaise
+        splitDraft = null
+        splitEdited = true
+        removeSplitOnSave = hadExistingSplit
+        if (restoreOriginalTotal && original != null && original > 0L) {
+            val restored = SplitMath.rupees(original)
+            amount = if (restored % 1.0 == 0.0) restored.toLong().toString() else restored.toString()
+        }
     }
 
     /** Called when the user picks a date from the date pill's picker. */
@@ -572,6 +648,10 @@ class LogViewModel @Inject constructor(
         selectedToAccountId = null
         categoryChosenByUser = false
         accountChosenByUser = false
+        if (type != TransactionType.EXPENSE) {
+            splitDraft = null
+            if (hadExistingSplit) removeSplitOnSave = true
+        }
         if (captured != null && captureSide != null) {
             val placed = CaptureForm.place(captured, type, captureSide, otherAccountId = null)
             selectedAccountId = placed.accountId
@@ -655,6 +735,10 @@ class LogViewModel @Inject constructor(
         remarks = ""
         repeatFrequency = null
         repeatInterval = 1
+        splitDraft = null
+        hadExistingSplit = false
+        splitEdited = false
+        removeSplitOnSave = false
         categoryChosenByUser = false
         accountChosenByUser = false
         descriptionUsesVersion.value++

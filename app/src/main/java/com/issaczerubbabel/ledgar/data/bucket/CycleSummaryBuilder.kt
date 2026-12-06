@@ -28,7 +28,9 @@ object CycleSummaryBuilder {
         assignments: List<BucketCategory>,
         records: List<ExpenseRecord>,
         today: LocalDate,
-        funds: FundsSnapshot = FundsSnapshot.EMPTY
+        funds: FundsSnapshot = FundsSnapshot.EMPTY,
+        /** Unsettled split amounts (in rupees) keyed by ExpenseRecord.id, so temporary spend is flagged. */
+        pendingSplits: Map<Long, Double> = emptyMap()
     ): CycleSummary {
         val start = LocalDate.parse(cycle.startDate)
         val end = LocalDate.parse(cycle.endDate)
@@ -43,7 +45,8 @@ object CycleSummaryBuilder {
         val spendByCategory = spendByCategory(
             counted,
             start,
-            CycleCalendar.countsUntil(end, today, isClosed)
+            CycleCalendar.countsUntil(end, today, isClosed),
+            pendingSplits
         )
         val setAside = FundMath.setAside(cycle, transactions, holdings, today)
         val drawn = FundMath.drawn(cycle, transactions, holdings, today)
@@ -62,7 +65,12 @@ object CycleSummaryBuilder {
         val bucketSummaries = buckets.map { bucket ->
             val inBucket = spendByCategory.filter { (key, _) -> bucketIdByCategory[key] == bucket.id }
             val categories = inBucket.values.sortedByDescending { it.amount }
-            BucketSummary(bucket = bucket, categories = categories, spent = categories.sumOf { it.amount })
+            BucketSummary(
+                bucket = bucket,
+                categories = categories,
+                spent = categories.sumOf { it.amount },
+                pendingSplit = categories.sumOf { it.pendingSplit }
+            )
         }
 
         // A category whose bucket no longer exists is treated as unassigned rather than dropped.
@@ -94,7 +102,8 @@ object CycleSummaryBuilder {
             setAside = setAside.total,
             drawnFromFunds = drawn.total,
             plannedContributions = plannedContributions,
-            fundContributions = fundContributions
+            fundContributions = fundContributions,
+            pendingSplit = spendByCategory.values.sumOf { it.pendingSplit }
         )
     }
 
@@ -106,7 +115,8 @@ object CycleSummaryBuilder {
     private fun spendByCategory(
         records: List<ExpenseRecord>,
         start: LocalDate,
-        end: LocalDate
+        end: LocalDate,
+        pendingSplits: Map<Long, Double>
     ): Map<String, CategorySpend> {
         val totals = LinkedHashMap<String, CategorySpend>()
         records.forEach { record ->
@@ -116,12 +126,13 @@ object CycleSummaryBuilder {
                 ?: return@forEach
             if (date.isBefore(start) || date.isAfter(end)) return@forEach
 
+            val pending = (pendingSplits[record.id] ?: 0.0).coerceIn(0.0, record.amount.coerceAtLeast(0.0))
             val key = categoryKey(record.category)
             val existing = totals[key]
             totals[key] = if (existing == null) {
-                CategorySpend(record.category.trim().ifBlank { UNCATEGORISED }, record.amount)
+                CategorySpend(record.category.trim().ifBlank { UNCATEGORISED }, record.amount, pending)
             } else {
-                existing.copy(amount = existing.amount + record.amount)
+                existing.copy(amount = existing.amount + record.amount, pendingSplit = existing.pendingSplit + pending)
             }
         }
         return totals

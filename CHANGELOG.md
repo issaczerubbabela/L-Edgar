@@ -14,6 +14,8 @@ which is also what the app shows under More > Changelog. Developer notes appear 
 - Auto-capture: reads HDFC NEFT, NetBanking and RD debits, which landed under Alerts we couldn't read
 - Auto-capture: reads HDFC's alert emails through Gmail, when you turn on Read bank emails
 - Auto-capture: reads Amazon Pay Balance payments, gift cards and cashback from Amazon Pay's emails
+- Splits: split an Expense on confirm, log or details and deduct spend as each person pays
+- Auto-capture: match incoming repayment alerts to open splits and mark shares paid in one tap
 
 ### Fixed
 
@@ -26,6 +28,7 @@ which is also what the app shows under More > Changelog. Developer notes appear 
 - Auto-capture: NotAPayment phrase list checked by ParserRegistry.read before any parser (#177)
 - Auto-capture: GmailNotification, BankEmails and HdfcEmailParser, tested on real HDFC emails with digits blanked (#180)
 - Auto-capture: AmazonPayEmailParser on real emails, AccountHint for aliases by source, CaptureKinds for cashback (#181)
+- Transaction splits: Room v30 split tables, SplitMath, SplitRepaymentMatcher, Splits hub, Budget/Ledger badges, ADR-0013
 
 ## [1.8.1] - 2026-11-28
 

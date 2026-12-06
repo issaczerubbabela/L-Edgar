@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.issaczerubbabel.ledgar.capture.CaptureConfirmer
 import com.issaczerubbabel.ledgar.capture.CaptureDraftHandoff
 import com.issaczerubbabel.ledgar.capture.notify.CaptureNotifier
+import com.issaczerubbabel.ledgar.capture.pair.SplitRepaymentMatcher
 import com.issaczerubbabel.ledgar.data.local.entity.AccountRecord
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.data.repository.AccountRepository
@@ -12,8 +13,10 @@ import com.issaczerubbabel.ledgar.data.repository.CaptureEdits
 import com.issaczerubbabel.ledgar.data.repository.CaptureRepository
 import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepository
 import com.issaczerubbabel.ledgar.data.repository.ExpenseRepository
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepository
 import com.issaczerubbabel.ledgar.data.repository.UndoableAction
 import com.issaczerubbabel.ledgar.data.repository.UndoableActions
+import com.issaczerubbabel.ledgar.split.SplitDraft
 import com.issaczerubbabel.ledgar.util.DescriptionUse
 import com.issaczerubbabel.ledgar.util.TransactionType
 import com.issaczerubbabel.ledgar.util.formatRupeesExact
@@ -42,7 +45,8 @@ class ReviewInboxViewModel @Inject constructor(
     private val undoableActions: UndoableActions,
     expenseRepository: ExpenseRepository,
     accountRepository: AccountRepository,
-    dropdownOptionRepository: DropdownOptionRepository
+    dropdownOptionRepository: DropdownOptionRepository,
+    private val splitRepository: TransactionSplitRepository
 ) : ViewModel() {
 
     // Kept until a decision is final, so Undo brings a card back exactly as the user left it.
@@ -56,13 +60,26 @@ class ReviewInboxViewModel @Inject constructor(
         captureRepository.observeRenames(),
         edits,
         undoableActions.hiddenCaptureIds,
-        // Worked out live: a capture picks up its match the moment the Transaction it repeats is saved.
-        combine(accounts, captureRepository.observeLedgerCandidates(), captureRepository.observePendingAlerts(), ::Triple)
-    ) { pending, renames, edited, hidden, (accountList, ledger, alerts) ->
+        // Worked out live: a capture picks up Ledger and split-repayment matches immediately.
+        combine(
+            combine(accounts, captureRepository.observeLedgerCandidates(), ::Pair),
+            combine(captureRepository.observePendingAlerts(), splitRepository.observeActiveSplits(), ::Pair),
+            ::Pair
+        )
+    ) { pending, renames, edited, hidden, (accountAndLedger, alertsAndSplits) ->
+        val (accountList, ledger) = accountAndLedger
+        val (alerts, activeSplits) = alertsAndSplits
         val knownAccountIds = accountList.map { it.id }.toSet()
+        val zone = ZoneId.systemDefault()
         val cards = pending.filterNot { it.id in hidden }.map { capture ->
             CaptureRows.build(
-                capture, edited[capture.id], renames, knownAccountIds, match = ledger.bestMatch(capture), alerts = alerts[capture.id].orEmpty()
+                capture = capture,
+                edit = edited[capture.id],
+                renames = renames,
+                knownAccountIds = knownAccountIds,
+                match = ledger.bestMatch(capture),
+                alerts = alerts[capture.id].orEmpty(),
+                splitRepayment = SplitRepaymentMatcher.bestMatch(capture, activeSplits, zone)
             )
         }
         // A waiting debit and credit that look like one Transfer between own Accounts show as one row.
@@ -107,6 +124,10 @@ class ReviewInboxViewModel @Inject constructor(
         .map { options -> options.map { it.name } }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
+    val recentSplitPeople: StateFlow<List<String>> = splitRepository
+        .observeRecentPeople()
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
+
     /** Past Descriptions by type, for the suggestions under a card's title field. */
     val descriptionUses: StateFlow<Map<String, List<DescriptionUse>>> = flow {
         emit(
@@ -132,6 +153,9 @@ class ReviewInboxViewModel @Inject constructor(
     /** What the user typed as the title; blank means the bank's own text. */
     fun setDescription(captureId: Long, description: String) = edit(captureId) { it.copy(description = description) }
 
+    /** Configures or clears a Transaction split on this Expense capture before Confirm. */
+    fun setSplitDraft(captureId: Long, draft: SplitDraft?) = edit(captureId) { it.copy(splitDraft = draft) }
+
     /**
      * Hands the card's choices to the Add Transaction form opened with Edit. Back from there leaves
      * the capture waiting and the card as it was.
@@ -145,7 +169,8 @@ class ReviewInboxViewModel @Inject constructor(
                 accountId = row.accountId ?: 0L,
                 description = row.title,
                 alwaysUse = row.alwaysUse,
-                otherAccountId = row.otherAccountId
+                otherAccountId = row.otherAccountId,
+                splitDraft = row.splitDraft
             )
         )
     }
@@ -175,6 +200,29 @@ class ReviewInboxViewModel @Inject constructor(
     fun link(row: CaptureRowUi) {
         val match: ExpenseRecord = row.match ?: return
         confirmer.link(row.capture, match) { captureId -> edits.update { it - captureId } }
+    }
+
+    /**
+     * Marks the matched split share paid from this waiting CREDIT capture, immediately deducting
+     * the parent Expense's logged amount without creating a duplicate Income Transaction.
+     */
+    fun markSplitRepayment(row: CaptureRowUi) {
+        val repayment = row.splitRepayment ?: return
+        val captureId = row.capture.id
+        undoableActions.perform(
+            UndoableAction(
+                message = "Marked ${repayment.personName} paid (${formatRupeesExact(row.capture.amount)}) for ${repayment.expenseDescription}",
+                hiddenCaptureIds = setOf(captureId)
+            ) {
+                splitRepository.markSharePaidFromCapture(
+                    shareId = repayment.shareId,
+                    captureId = captureId,
+                    paidAt = row.capture.txnTime
+                )
+                notifier.cancel(captureId)
+                edits.update { it - captureId }
+            }
+        )
     }
 
     fun dismiss(row: CaptureRowUi) {

@@ -103,9 +103,10 @@ fun budgetHome(
     roles: StatsRoles,
     today: LocalDate,
     fundsSince: LocalDate? = null,
-    answeredTopUps: Set<Long> = emptySet()
+    answeredTopUps: Set<Long> = emptySet(),
+    pendingSplits: Map<Long, Double> = emptyMap()
 ): BudgetUiState {
-    val summary = CycleSummaryBuilder.build(cycle, buckets, assignments, book.transactionRecords, today, funds)
+    val summary = CycleSummaryBuilder.build(cycle, buckets, assignments, book.transactionRecords, today, funds, pendingSplits)
     val base = BudgetUiState(isLoading = false, summary = summary, cycleIndex = cycleIndex, cycleCount = cycleCount)
     if (funds.activeFunds.isEmpty()) return base
 

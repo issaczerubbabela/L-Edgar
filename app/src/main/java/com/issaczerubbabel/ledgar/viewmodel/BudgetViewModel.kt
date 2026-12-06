@@ -9,6 +9,7 @@ import com.issaczerubbabel.ledgar.data.repository.BucketBudgetRepository
 import com.issaczerubbabel.ledgar.data.repository.DropdownOptionRepository
 import com.issaczerubbabel.ledgar.data.repository.FundRepository
 import com.issaczerubbabel.ledgar.data.repository.RecurringRepository
+import com.issaczerubbabel.ledgar.data.repository.TransactionSplitRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -39,6 +40,7 @@ class BudgetViewModel @Inject constructor(
     accounts: AccountRepository,
     funds: FundRepository,
     dropdowns: DropdownOptionRepository,
+    splits: TransactionSplitRepository,
     private val topUps: SpendableTopUpPreferences
 ) : ViewModel() {
 
@@ -52,6 +54,8 @@ class BudgetViewModel @Inject constructor(
     private val money = combine(accounts.getAccountBook(), funds.observeSnapshot(), roles, ::Triple)
 
     private val topUpAnswers = combine(topUps.fundsSince, topUps.answeredCycleIds, ::Pair)
+    private val pendingSplits = splits.observePendingByExpenseId()
+        .map { map -> map.mapValues { it.value.pendingRupees } }
 
     init {
         // Keeps the day this phone first had a whole-Account Fund, so later Fund edits can't move it (#156).
@@ -74,12 +78,13 @@ class BudgetViewModel @Inject constructor(
                     budgets.observeBuckets(cycle.id),
                     budgets.observeCategoryAssignments(cycle.id),
                     money,
-                    topUpAnswers
-                ) { buckets, assignments, (book, snapshot, roles), (storedSince, answered) ->
+                    topUpAnswers,
+                    pendingSplits
+                ) { buckets, assignments, (book, snapshot, roles), (storedSince, answered), pendingByExpense ->
                     val today = LocalDate.now()
                     // Until the first sighting is saved, the same date worked out from the Funds.
                     val fundsSince = storedSince ?: SpendableTopUp.fundsSince(snapshot, today)
-                    budgetHome(cycle, position, cycles.size, buckets, assignments, book, snapshot, roles, today, fundsSince, answered)
+                    budgetHome(cycle, position, cycles.size, buckets, assignments, book, snapshot, roles, today, fundsSince, answered, pendingByExpense)
                 }
             }
         }

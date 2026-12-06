@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.AccountBalanceWallet
 import androidx.compose.material.icons.filled.ChevronLeft
 import androidx.compose.material.icons.filled.ChevronRight
@@ -97,6 +98,8 @@ fun BudgetHomeScreen(
     onOpenFund: (Long) -> Unit,
     /** "Manage repeats" on the Still due sheet: More > Repeating. */
     onManageRepeats: () -> Unit,
+    /** Opens the Splits hub when the user taps the cycle's pending-splits note. */
+    onOpenSplits: () -> Unit = {},
     vm: BudgetViewModel = hiltViewModel()
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -106,6 +109,7 @@ fun BudgetHomeScreen(
         onAddRepeat = vm::addRepeat,
         onSkipRepeat = vm::skipRepeat,
         onManageRepeats = onManageRepeats,
+        onOpenSplits = onOpenSplits,
         innerPadding = innerPadding,
         onOlder = vm::showOlderCycle,
         onNewer = vm::showNewerCycle,
@@ -124,6 +128,7 @@ private fun BudgetHomeContent(
     onAddRepeat: (Long) -> Unit,
     onSkipRepeat: (Long) -> Unit,
     onManageRepeats: () -> Unit,
+    onOpenSplits: () -> Unit,
     innerPadding: PaddingValues,
     onOlder: () -> Unit,
     onNewer: () -> Unit,
@@ -211,6 +216,15 @@ private fun BudgetHomeContent(
                 }
             }
             item { Hero(summary = summary, hasFunds = state.hasFunds) }
+            if (summary.pendingSplit > 0.0) {
+                item {
+                    PendingSplitsBudgetLine(
+                        pendingSplit = summary.pendingSplit,
+                        leftAfterSplits = summary.leftToSpend + summary.pendingSplit,
+                        onClick = onOpenSplits
+                    )
+                }
+            }
             if (pace != null && pace.isAfterRepeats) {
                 item {
                     StillDueLine(
@@ -871,6 +885,44 @@ private fun SetAsideNoFundRow(amount: Double) {
             style = tabularNumbers(MaterialTheme.typography.titleMedium),
             maxLines = 1,
             softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun PendingSplitsBudgetLine(pendingSplit: Double, leftAfterSplits: Double, onClick: () -> Unit) {
+    val label = "Includes ${formatRupees(pendingSplit)} pending from splits · ${formatRupees(leftAfterSplits)} left once repaid"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f))
+            .clickable(onClick = onClick)
+            .semantics(mergeDescendants = true) {
+                role = Role.Button
+                contentDescription = "$label. Open Splits"
+            }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Icon(
+            Icons.AutoMirrored.Filled.CallSplit,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.primary,
+            modifier = Modifier.size(18.dp)
+        )
+        Text(
+            text = label,
+            style = tabularNumbers(MaterialTheme.typography.bodySmall),
+            color = MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.weight(1f)
+        )
+        Icon(
+            Icons.Filled.ChevronRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.size(18.dp)
         )
     }
 }

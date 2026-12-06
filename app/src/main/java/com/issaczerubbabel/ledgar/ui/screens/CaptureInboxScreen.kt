@@ -100,13 +100,16 @@ import kotlinx.coroutines.withTimeoutOrNull
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.issaczerubbabel.ledgar.capture.categorize.ConfidenceBand
+import com.issaczerubbabel.ledgar.capture.pair.SplitRepaymentMatch
 import com.issaczerubbabel.ledgar.data.local.entity.AccountRecord
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.ledger.Ledger
 import com.issaczerubbabel.ledgar.ui.components.OptionPickerSheet
 import com.issaczerubbabel.ledgar.ui.components.PickerOption
+import com.issaczerubbabel.ledgar.ui.components.SplitEditorSheet
 import com.issaczerubbabel.ledgar.ui.components.TransactionRow
 import com.issaczerubbabel.ledgar.ui.components.UndoSnackbar
+import com.issaczerubbabel.ledgar.split.SplitMath
 import com.issaczerubbabel.ledgar.ui.theme.ExpenseOrange
 import com.issaczerubbabel.ledgar.ui.theme.IncomeBlue
 import com.issaczerubbabel.ledgar.util.DescriptionSuggestion
@@ -127,6 +130,8 @@ private sealed interface Picker {
 
     /** A Transfer's other side: the To-account of a debit, the From-account of a credit. */
     data class ForOtherAccount(val row: CaptureRowUi) : Picker
+    /** Split expense editor for an Expense capture before confirming. */
+    data class ForSplit(val row: CaptureRowUi) : Picker
 }
 
 private val CAPTURE_TYPES = listOf(TransactionType.EXPENSE, TransactionType.INCOME, TransactionType.TRANSFER)
@@ -173,6 +178,7 @@ fun CaptureInboxScreen(
     val accounts by vm.accounts.collectAsStateWithLifecycle()
     val expenseCategories by vm.expenseCategories.collectAsStateWithLifecycle()
     val incomeCategories by vm.incomeCategories.collectAsStateWithLifecycle()
+    val recentSplitPeople by vm.recentSplitPeople.collectAsStateWithLifecycle()
     val descriptionUses by vm.descriptionUses.collectAsStateWithLifecycle()
     val pending by vm.pending.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -318,6 +324,7 @@ fun CaptureInboxScreen(
                             onPickCategory = { picker = Picker.ForCategory(row) },
                             onPickAccount = { picker = Picker.ForAccount(row) },
                             onPickOtherAccount = { picker = Picker.ForOtherAccount(row) },
+                            onPickSplit = if (row.type == TransactionType.EXPENSE) ({ picker = Picker.ForSplit(row) }) else null,
                             onTypeChange = { vm.setType(row.capture.id, it) },
                             onEdit = {
                                 vm.prepareEdit(row)
@@ -328,6 +335,7 @@ fun CaptureInboxScreen(
                             accounts = accounts,
                             onConfirm = { vm.confirm(row) },
                             onLink = { vm.link(row) },
+                            onMarkSplitRepayment = if (row.splitRepayment != null) ({ vm.markSplitRepayment(row) }) else null,
                             onDismiss = { vm.dismiss(row) },
                             onNotSamePayment = if (row.isMerged) ({ vm.notSamePayment(row) }) else null,
                             // ADR-0008: a shared trip payment becomes a Trip expense, never a full personal Transaction.
@@ -362,6 +370,15 @@ fun CaptureInboxScreen(
             options = accounts.filter { it.id != p.row.accountId }.map { PickerOption(it.id.toString(), it.accountName) },
             selectedKey = p.row.otherAccountId?.toString(),
             onSelect = { vm.setOtherAccount(p.row.capture.id, it.toLong()); picker = null },
+            onDismiss = { picker = null }
+        )
+        is Picker.ForSplit -> SplitEditorSheet(
+            totalPaidPaise = SplitMath.paise(p.row.capture.amount),
+            initialDraft = p.row.splitDraft,
+            recentPeople = recentSplitPeople,
+            confirmLabel = if (p.row.splitDraft != null) "Update split" else "Apply split",
+            onConfirm = { draft -> vm.setSplitDraft(p.row.capture.id, draft); picker = null },
+            onRemove = p.row.splitDraft?.let { { vm.setSplitDraft(p.row.capture.id, null); picker = null } },
             onDismiss = { picker = null }
         )
         null -> Unit
@@ -500,6 +517,7 @@ private fun SwipeableCaptureCard(
     onPickCategory: () -> Unit,
     onPickAccount: () -> Unit,
     onPickOtherAccount: () -> Unit,
+    onPickSplit: (() -> Unit)?,
     onTypeChange: (String) -> Unit,
     onEdit: () -> Unit,
     onAlwaysUseChange: (Boolean) -> Unit,
@@ -508,6 +526,8 @@ private fun SwipeableCaptureCard(
     onConfirm: () -> Unit,
     /** Same one: offered instead of Confirm when the capture may already be in the Ledger. */
     onLink: () -> Unit,
+    /** Mark paid: offered on a CREDIT capture matching an unsettled Transaction split share. */
+    onMarkSplitRepayment: (() -> Unit)?,
     onDismiss: () -> Unit,
     /** Splits a capture merged from several Alerts back into one per Alert; null for a single Alert. */
     onNotSamePayment: (() -> Unit)?,
@@ -547,6 +567,9 @@ private fun SwipeableCaptureCard(
         if (row.match != null) {
             add(CustomAccessibilityAction("Same one, link to the logged transaction") { onLink(); true })
             add(CustomAccessibilityAction("Add anyway") { confirmOrShowMissing(); true })
+        } else if (row.splitRepayment != null && onMarkSplitRepayment != null) {
+            add(CustomAccessibilityAction("Mark ${row.splitRepayment.personName} paid for ${row.splitRepayment.expenseDescription}") { onMarkSplitRepayment(); true })
+            add(CustomAccessibilityAction("Add as income") { confirmOrShowMissing(); true })
         } else {
             add(CustomAccessibilityAction("Confirm") { confirmOrShowMissing(); true })
         }
@@ -564,9 +587,11 @@ private fun SwipeableCaptureCard(
         onDismiss = { direction ->
             when (direction) {
                 SwipeToDismissBoxValue.StartToEnd -> {
-                    // On a card that may already be logged, the swipe is the safe choice: Same one.
+                    // On a card that may already be logged or repay a split, the swipe takes the safe choice.
                     if (row.match != null) {
                         onLink()
+                    } else if (row.splitRepayment != null && onMarkSplitRepayment != null) {
+                        onMarkSplitRepayment()
                     } else if (row.canConfirm) {
                         onConfirm()
                     } else {
@@ -578,7 +603,14 @@ private fun SwipeableCaptureCard(
                 SwipeToDismissBoxValue.Settled -> Unit
             }
         },
-        backgroundContent = { SwipeBackground(state.dismissDirection, canConfirm = row.canConfirm, links = row.match != null) }
+        backgroundContent = {
+            SwipeBackground(
+                state.dismissDirection,
+                canConfirm = row.canConfirm,
+                links = row.match != null,
+                marksSplitPaid = row.match == null && row.splitRepayment != null
+            )
+        }
     ) {
         if (expanded) {
             CaptureCard(
@@ -595,6 +627,7 @@ private fun SwipeableCaptureCard(
                 onPickCategory = onPickCategory,
                 onPickAccount = onPickAccount,
                 onPickOtherAccount = onPickOtherAccount,
+                onPickSplit = onPickSplit,
                 onTypeChange = onTypeChange,
                 onEdit = onEdit,
                 onAlwaysUseChange = onAlwaysUseChange,
@@ -602,6 +635,7 @@ private fun SwipeableCaptureCard(
                 accounts = accounts,
                 onConfirm = confirmOrShowMissing,
                 onLink = onLink,
+                onMarkSplitRepayment = onMarkSplitRepayment,
                 onDismiss = onDismiss,
                 onNotSamePayment = onNotSamePayment,
                 onAddToTrip = onAddToTrip
@@ -716,6 +750,13 @@ private fun CompactCaptureRow(
                         guess = row.accountIsGuess
                     )
                     if (row.match != null) RowPill("Already logged?", missing = false)
+                    if (row.splitRepayment != null) RowPill("Split repayment?", missing = false)
+                    row.splitDraft?.let { split ->
+                        RowPill(
+                            if (split.pendingPaise > 0L) "Split · ${formatRupeesExact(SplitMath.rupees(split.pendingPaise))} owed" else "Split",
+                            missing = false
+                        )
+                    }
                 }
             }
             Text(
@@ -735,7 +776,12 @@ private fun CompactCaptureRow(
  * colour to the right, Dismiss in the error colour to the left.
  */
 @Composable
-private fun SwipeBackground(direction: SwipeToDismissBoxValue, canConfirm: Boolean, links: Boolean) {
+private fun SwipeBackground(
+    direction: SwipeToDismissBoxValue,
+    canConfirm: Boolean,
+    links: Boolean,
+    marksSplitPaid: Boolean = false
+) {
     if (direction == SwipeToDismissBoxValue.Settled) return
     val confirming = direction == SwipeToDismissBoxValue.StartToEnd
     val colors = MaterialTheme.colorScheme
@@ -745,7 +791,7 @@ private fun SwipeBackground(direction: SwipeToDismissBoxValue, canConfirm: Boole
             .background(
                 when {
                     !confirming -> colors.error
-                    links || canConfirm -> colors.primary
+                    links || marksSplitPaid || canConfirm -> colors.primary
                     else -> colors.surfaceVariant
                 },
                 CardDefaults.shape
@@ -757,12 +803,13 @@ private fun SwipeBackground(direction: SwipeToDismissBoxValue, canConfirm: Boole
             when {
                 !confirming -> "Dismiss"
                 links -> "Link"
+                marksSplitPaid -> "Mark paid"
                 canConfirm -> "Confirm"
                 else -> "Pick what's missing first"
             },
             color = when {
                 !confirming -> colors.onError
-                links || canConfirm -> colors.onPrimary
+                links || marksSplitPaid || canConfirm -> colors.onPrimary
                 else -> colors.onSurfaceVariant
             },
             style = MaterialTheme.typography.titleSmall
@@ -786,6 +833,7 @@ private fun CaptureCard(
     onPickCategory: () -> Unit,
     onPickAccount: () -> Unit,
     onPickOtherAccount: () -> Unit,
+    onPickSplit: (() -> Unit)? = null,
     onTypeChange: (String) -> Unit,
     onEdit: () -> Unit,
     onAlwaysUseChange: (Boolean) -> Unit,
@@ -793,6 +841,7 @@ private fun CaptureCard(
     accounts: List<AccountRecord>,
     onConfirm: () -> Unit,
     onLink: () -> Unit,
+    onMarkSplitRepayment: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onNotSamePayment: (() -> Unit)? = null,
     onAddToTrip: (() -> Unit)? = null
@@ -862,6 +911,9 @@ private fun CaptureCard(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
             row.match?.let { AlreadyLoggedStrip(it, accounts) }
+            if (row.match == null) {
+                row.splitRepayment?.let { SplitRepaymentStrip(it) }
+            }
             if (!editingTitle && (row.titleIsGuess || row.descriptionAlternatives.isNotEmpty())) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -893,7 +945,7 @@ private fun CaptureCard(
                     )
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (row.isTransfer) {
                     AssistChip(
                         onClick = onPickOtherAccount,
@@ -921,6 +973,26 @@ private fun CaptureCard(
                     },
                     border = if (highlightMissing && row.accountId == null) missingBorder else AssistChipDefaults.assistChipBorder(true)
                 )
+                if (onPickSplit != null) {
+                    val split = row.splitDraft
+                    FilterChip(
+                        selected = split != null,
+                        onClick = onPickSplit,
+                        label = {
+                            Text(
+                                text = split?.let {
+                                    if (it.pendingPaise > 0L) {
+                                        "Split · ${formatRupeesExact(SplitMath.rupees(it.selfSharePaise))} yours"
+                                    } else {
+                                        "Split · Settled"
+                                    }
+                                } ?: "Split",
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    )
+                }
             }
             Text(
                 text = when {
@@ -975,6 +1047,9 @@ private fun CaptureCard(
                     // Add anyway is today's Confirm; Same one is the safe choice, so it's the filled one.
                     TextButton(onClick = onConfirm, enabled = row.canConfirm) { Text("Add anyway") }
                     Button(onClick = onLink) { Text("Same one") }
+                } else if (row.splitRepayment != null && onMarkSplitRepayment != null) {
+                    TextButton(onClick = onConfirm, enabled = row.canConfirm) { Text("Add as income") }
+                    Button(onClick = onMarkSplitRepayment) { Text("Mark paid") }
                 } else {
                     Button(onClick = onConfirm, enabled = row.canConfirm) { Text("Confirm") }
                 }
@@ -1255,6 +1330,33 @@ private fun BulkConfirmSheet(
                     Text("Confirm ${formatRupeesExact(chosen.sumOf { it.capture.amount })}")
                 }
             }
+        }
+    }
+}
+
+/** Shown on a waiting CREDIT capture that matches an unsettled Transaction split share (ADR-0013). */
+@Composable
+private fun SplitRepaymentStrip(match: SplitRepaymentMatch) {
+    Surface(
+        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f),
+        shape = MaterialTheme.shapes.small,
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = "Split repayment for ${match.expenseDescription}?",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onPrimaryContainer
+            )
+            Text(
+                text = "${match.personName} · ${formatRupeesExact(SplitMath.rupees(match.amountPaise))} (${match.expenseDate}) — marking paid deducts your ${match.category.ifBlank { "logged" }} spend",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+            )
         }
     }
 }

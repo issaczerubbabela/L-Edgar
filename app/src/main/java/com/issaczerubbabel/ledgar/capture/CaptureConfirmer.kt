@@ -9,6 +9,7 @@ import com.issaczerubbabel.ledgar.data.repository.CaptureEdits
 import com.issaczerubbabel.ledgar.data.repository.CaptureRepository
 import com.issaczerubbabel.ledgar.data.repository.UndoableAction
 import com.issaczerubbabel.ledgar.data.repository.UndoableActions
+import com.issaczerubbabel.ledgar.split.SplitMath
 import com.issaczerubbabel.ledgar.util.TransactionType
 import com.issaczerubbabel.ledgar.util.formatRupeesExact
 import java.time.LocalDate
@@ -90,7 +91,14 @@ object CaptureConfirmMessages {
     fun single(item: CaptureConfirmation, pairing: TransferPairing, accountNames: Map<Long, String>): String {
         val edits = item.edits
         val amount = formatRupeesExact(edits.amount ?: item.capture.amount)
-        if (edits.type != TransactionType.TRANSFER) return "Confirmed ${item.title} · $amount as ${edits.category}"
+        if (edits.type != TransactionType.TRANSFER) {
+            val split = edits.splitDraft
+            if (split != null && split.pendingPaise > 0L) {
+                val owed = formatRupeesExact(SplitMath.rupees(split.pendingPaise))
+                return "Confirmed ${item.title} · $amount (split, $owed owed) as ${edits.category}"
+            }
+            return "Confirmed ${item.title} · $amount as ${edits.category}"
+        }
 
         val isDebit = item.capture.direction != "CREDIT"
         val other = edits.otherAccountId?.let { accountNames[it] } ?: "the other Account"

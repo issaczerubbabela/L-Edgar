@@ -4,13 +4,15 @@ import com.issaczerubbabel.ledgar.data.local.entity.BudgetBucket
 import com.issaczerubbabel.ledgar.data.local.entity.BudgetCycle
 import com.issaczerubbabel.ledgar.data.local.entity.Fund
 
-data class CategorySpend(val category: String, val amount: Double)
+data class CategorySpend(val category: String, val amount: Double, val pendingSplit: Double = 0.0)
 
 data class BucketSummary(
     val bucket: BudgetBucket,
     /** Categories routed into this bucket that have spend this cycle, largest first. */
     val categories: List<CategorySpend>,
-    val spent: Double
+    val spent: Double,
+    /** Part of [spent] still owed back from unsettled Transaction splits. */
+    val pendingSplit: Double = 0.0
 ) {
     val remaining: Double get() = bucket.allocatedAmount - spent
     val isOver: Boolean get() = spent > bucket.allocatedAmount
@@ -65,7 +67,9 @@ data class CycleSummary(
     /** The cycle's Planned contributions to active Funds, together. */
     val plannedContributions: Double = 0.0,
     /** Each active Fund with a Planned contribution or Set aside this cycle, in Fund order. */
-    val fundContributions: List<FundContribution> = emptyList()
+    val fundContributions: List<FundContribution> = emptyList(),
+    /** Part of [totalSpent] currently owed back by others from unsettled Transaction splits. */
+    val pendingSplit: Double = 0.0
 ) {
     val isOverdue: Boolean get() = daysOverdue > 0
     val unbucketedSpent: Double get() = unbucketed.sumOf { it.amount }

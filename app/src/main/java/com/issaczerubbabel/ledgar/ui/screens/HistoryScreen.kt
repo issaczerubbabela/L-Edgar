@@ -18,6 +18,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.CallSplit
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.material3.TabRowDefaults.tabIndicatorOffset
@@ -35,10 +36,13 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.issaczerubbabel.ledgar.data.local.entity.ExpenseRecord
 import com.issaczerubbabel.ledgar.ui.components.DropdownField
 import com.issaczerubbabel.ledgar.ui.components.SingleDatePickerDialog
+import com.issaczerubbabel.ledgar.ui.components.SplitEditorSheet
 import com.issaczerubbabel.ledgar.ui.components.TransactionRow
 import com.issaczerubbabel.ledgar.ui.components.UndoSnackbar
 import com.issaczerubbabel.ledgar.ui.components.TransactionSheet
 import com.issaczerubbabel.ledgar.ui.components.TransactionSheetActions
+import com.issaczerubbabel.ledgar.ui.components.TransactionSheetSplitActions
+import com.issaczerubbabel.ledgar.split.SplitMath
 import com.issaczerubbabel.ledgar.ledger.Ledger
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -101,6 +105,7 @@ fun HistoryScreen(
     onNavigateToSearch: () -> Unit,
     onNavigateToCaptureInbox: () -> Unit,
     onNavigateToRepeating: () -> Unit = {},
+    onNavigateToSplits: () -> Unit = {},
     onOpenTrip: (Long) -> Unit = {},
     onAddTripExpense: (Long) -> Unit = {},
     vm: HistoryViewModel = hiltViewModel(),
@@ -111,6 +116,8 @@ fun HistoryScreen(
     val waitingRepeats by repeatBadgeVm.waitingCount.collectAsStateWithLifecycle()
     val state by vm.uiState.collectAsStateWithLifecycle()
     val accounts by vm.accounts.collectAsStateWithLifecycle()
+    val pendingSplits by vm.pendingSplits.collectAsStateWithLifecycle()
+    val recentSplitPeople by vm.recentSplitPeople.collectAsStateWithLifecycle()
     val expenseCategories by vm.expenseCategories.collectAsStateWithLifecycle()
     val incomeCategories by vm.incomeCategories.collectAsStateWithLifecycle()
     val monthly by vm.year.collectAsStateWithLifecycle()
@@ -121,6 +128,7 @@ fun HistoryScreen(
     var showMonthPicker by remember { mutableStateOf(false) }
     // The id, not a copy: the sheet follows the live Transaction and closes if it goes.
     var sheetTransactionId by remember { mutableStateOf<Long?>(null) }
+    var splitEditorTransactionId by remember { mutableStateOf<Long?>(null) }
     var showDeleteSelectedDialog by remember { mutableStateOf(false) }
     var batchDialog by remember { mutableStateOf<BatchDialog?>(null) }
     val filter by vm.filter.collectAsStateWithLifecycle()
@@ -226,12 +234,15 @@ fun HistoryScreen(
                 else -> state.summary
             }
             SummaryBar(pinnedSummary)
-            // Waiting Captured transactions and Repeating transactions: compact chips, not full-width banners.
+            // Waiting Captured transactions, Repeating transactions, and pending Splits: compact chips.
             val captureLabel = Ledger.captureChipLabel(pendingCaptures)
             val repeatLabel = RepeatSchedule.waitingChipLabel(waitingRepeats)
-            if (captureLabel != null || repeatLabel != null) {
+            val splitLabel = SplitMath.ledgerChipLabel(pendingSplits.size, pendingSplits.values.sumOf { it.pendingPaise })
+            if (captureLabel != null || repeatLabel != null || splitLabel != null) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     captureLabel?.let { label ->
@@ -248,6 +259,14 @@ fun HistoryScreen(
                             onClick = onNavigateToRepeating,
                             label = { Text(label) },
                             leadingIcon = { Icon(Icons.Filled.Repeat, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                            modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
+                        )
+                    }
+                    splitLabel?.let { label ->
+                        AssistChip(
+                            onClick = onNavigateToSplits,
+                            label = { Text(label) },
+                            leadingIcon = { Icon(Icons.AutoMirrored.Filled.CallSplit, contentDescription = null, modifier = Modifier.size(18.dp)) },
                             modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }
                         )
                     }
@@ -358,6 +377,8 @@ fun HistoryScreen(
     }
 
     allVisibleRecords.firstOrNull { it.id == sheetTransactionId }?.let { record ->
+        val splitFlow = remember(record.id) { vm.observeSplit(record.id) }
+        val split by splitFlow.collectAsStateWithLifecycle(initialValue = null)
         TransactionSheet(
             details = Ledger.details(record, accounts),
             actions = TransactionSheetActions(
@@ -366,7 +387,41 @@ fun HistoryScreen(
                 onCopy = { useToday -> onNavigateToCopyTransaction(record.id, useToday) },
                 onDelete = { vm.delete(record) }
             ),
+            split = split,
+            splitActions = if (record.type == TransactionType.EXPENSE) {
+                TransactionSheetSplitActions(
+                    onOpenSplitEditor = {
+                        sheetTransactionId = null
+                        splitEditorTransactionId = record.id
+                    },
+                    onToggleSharePaid = vm::toggleSharePaid,
+                    onMarkAllPaid = vm::markAllSharesPaid
+                )
+            } else null,
             onDismiss = { sheetTransactionId = null }
+        )
+    }
+
+    allVisibleRecords.firstOrNull { it.id == splitEditorTransactionId }?.let { record ->
+        val splitFlow = remember(record.id) { vm.observeSplit(record.id) }
+        val split by splitFlow.collectAsStateWithLifecycle(initialValue = null)
+        val totalPaise = split?.split?.totalPaidPaise ?: SplitMath.paise(record.amount)
+        SplitEditorSheet(
+            totalPaidPaise = totalPaise,
+            initialDraft = split?.toDraft(),
+            recentPeople = recentSplitPeople,
+            confirmLabel = if (split != null) "Update split" else "Save split",
+            onConfirm = { draft ->
+                vm.saveSplit(record.id, draft)
+                splitEditorTransactionId = null
+            },
+            onRemove = split?.let {
+                {
+                    vm.removeSplit(record.id, restoreOriginalAmount = true)
+                    splitEditorTransactionId = null
+                }
+            },
+            onDismiss = { splitEditorTransactionId = null }
         )
     }
 
